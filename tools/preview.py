@@ -17,8 +17,8 @@ from faster_whisper import WhisperModel
 import librosa
 W = WhisperModel('base.en', device='cpu', compute_type='int8')
 # warmth in the low mids (not extra bass), a touch of clarity, gentle room, then two-pass loudness to -18 LUFS
-EQ = ("highpass=f=70,equalizer=f=220:t=q:w=1:g=2,equalizer=f=3200:t=q:w=1.5:g=1,equalizer=f=6500:t=q:w=2:g=-1,"
-      "acompressor=threshold=-21dB:ratio=2.5:attack=10:release=150,aecho=0.8:0.8:24:0.08")
+EQ = ("highpass=f=70,equalizer=f=220:t=q:w=1:g=1.5,equalizer=f=3200:t=q:w=1.5:g=1,equalizer=f=6500:t=q:w=2:g=-1,"
+      "acompressor=threshold=-22dB:ratio=3:attack=10:release=150,aecho=0.8:0.8:24:0.08")
 LOUD = 'I=-18:TP=-1.5:LRA=11'
 def ff(*a): return subprocess.run(['ffmpeg', '-y', '-hide_banner', '-nostats', *a], check=True, capture_output=True, text=True)
 def mp3(name, wav, sr, pre=''):
@@ -65,14 +65,54 @@ def breaths(a, sr, p, g=(.5, .8)):
     for (s, e), g in sorted(zip(picks, gaps), reverse=True):
         a = np.concatenate([a[:s + keep], np.zeros(max(0, int(sr * g) - 2 * keep), np.float32), a[max(s + keep, e - keep):]])
     return a
-def render(m, ex, cfg, gap_s=None, gap_p=1.5):
+# Target delivery, measured from the reference reading (style only): calm phrases (about 5.5 semitones of movement
+# inside a phrase, peaks only ~4 above the speaking pitch), every phrase settling lower than it started, even loudness
+# (~7 dB swing), about 5.1 syllables a second. Several takes per paragraph; keep the one closest to that.
+TARGET = dict(inner=5.5, peak=4.2, settle=1.0, swing=6.7, rate=5.1)
+def profile(a, sr):
+    y = librosa.resample(a, orig_sr=sr, target_sr=16000); hop = 160; t = .01
+    f0, _, _ = librosa.pyin(y, fmin=60, fmax=260, sr=16000, frame_length=1024, hop_length=hop)
+    rms = librosa.feature.rms(y=y, frame_length=800, hop_length=hop)[0]; thr = max(np.percentile(rms, 20) * 2.5, rms.max() * .04)
+    sp = rms > thr; runs, s0 = [], None
+    for i, x in enumerate(sp):
+        if x and s0 is None: s0 = i
+        if not x and s0 is not None: runs.append([s0, i]); s0 = None
+    if s0 is not None: runs.append([s0, len(sp)])
+    ph = [runs[0]] if runs else []
+    for r in runs[1:]:
+        if (r[0] - ph[-1][1]) * t < .18: ph[-1][1] = r[1]
+        else: ph.append(r)
+    med = np.nanmedian(f0); st = lambda h: 12 * np.log2(h / med); rows = []
+    for a0, b0 in ph:
+        g = f0[a0:b0]; g = g[~np.isnan(g)]; g = g[(g > med / 1.7) & (g < med * 1.7)]
+        if len(g) < 10: continue
+        n = len(g); e = rms[a0:b0]
+        rows.append((st(np.percentile(g, 90)) - st(np.percentile(g, 10)), st(np.percentile(g, 90)),
+                     float(np.median(g[-max(3, n // 6):]) < np.median(g[:max(3, n // 6)])), 20 * np.log10(np.percentile(e, 90) / np.percentile(e, 30) + 1e-9)))
+    if not rows: return None
+    R = np.array(rows); speech = sp.sum() * t
+    on = librosa.onset.onset_detect(y=y, sr=16000, hop_length=hop, units='time')
+    return dict(inner=float(np.median(R[:, 0])), peak=float(np.median(R[:, 1])), settle=float(R[:, 2].mean()), swing=float(np.median(R[:, 3])), rate=len(on) / max(speech, .1))
+def score(pf):
+    if not pf: return 99
+    return abs(pf['inner'] - 5.5) / 1.5 + abs(pf['peak'] - 4.2) / 1.5 + (1 - pf['settle']) * 3 + abs(pf['swing'] - 6.7) / 2 + abs(pf['rate'] - 5.1) * 1.5
+def best_take(m, p, ex, cfg, temp, n):
+    words = len(re.findall(r"[A-Za-z']+", p)); takes = []
+    for k in range(n):
+        a = trim(m.generate(p, exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).numpy(), m.sr)
+        heard = sum(len(s.words) for s in W.transcribe(librosa.resample(a, orig_sr=m.sr, target_sr=16000), word_timestamps=True, language='en', beam_size=1)[0])
+        sc = score(profile(a, m.sr)) + abs(heard - words) * .8      # a missed or added word costs a lot
+        print(f'  take {k + 1}: score {sc:.2f}, words {heard}/{words}', flush=True); takes.append((sc, a))
+    return min(takes, key=lambda x: x[0])[1]
+def render(m, ex, cfg, temp, n, gap_s=(.6, .8)):
     w = [np.zeros(int(m.sr * .35), np.float32)]
     for i, p in enumerate(paras):
-        a = whole(m, p, ex, cfg)
-        w += [breaths(a, m.sr, p, gap_s) if gap_s else a, np.zeros(int(m.sr * (1.0 if i == 0 else gap_p)), np.float32)]
+        a = best_take(m, p, ex, cfg, temp, n)
+        w += [breaths(a, m.sr, p, gap_s), np.zeros(int(m.sr * (1.0 if i == 0 else 1.3)), np.float32)]
     return np.concatenate(w)
-# Only American 10's voice: Chatterbox speaking in our Kokoro Deep American timbre (the built-in voice is out).
+# Our Deep American timbre (from Kokoro), told to relax: less exaggeration, steadier sampling.
 m = ChatterboxTTS.from_pretrained(device='cpu')
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=1.0)
-mp3('Law 3 preview 1 - American 10 as is', render(m, 1.0, .4, gap_s=(.7, .7)), m.sr, '')
-mp3('Law 3 preview 2 - American 10, warmer, slightly lower, longer beats', render(m, 1.0, .4, gap_s=(.8, 1.0)), m.sr, f'asetrate={m.sr}*0.95,aresample={m.sr},atempo={1/0.95:.5f},')
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=.45)
+mp3('Law 3 preview 3 - Calmer, best of 4 takes', render(m, .45, .5, .65, 4), m.sr, '')
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=.6)
+mp3('Law 3 preview 4 - A little more life, best of 3 takes', render(m, .6, .5, .7, 3), m.sr, '')
