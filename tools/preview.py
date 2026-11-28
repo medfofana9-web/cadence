@@ -110,9 +110,46 @@ def render(m, ex, cfg, temp, n, gap_s=(.6, .8)):
         a = best_take(m, p, ex, cfg, temp, n)
         w += [breaths(a, m.sr, p, gap_s), np.zeros(int(m.sr * (1.0 if i == 0 else 1.3)), np.float32)]
     return np.concatenate(w)
-# Our Deep American timbre (from Kokoro), told to relax: less exaggeration, steadier sampling.
+# Refinement of Preview 4: read each paragraph several times (always whole, so each take keeps its context), then for
+# every sentence keep the take that sounds calmest and settles best, and join the chosen sentences with natural breaths.
+def score_s(pf):
+    if not pf: return 99
+    return abs(pf['inner'] - 5.5) / 1.5 + abs(pf['peak'] - 4.2) / 1.5 + (1 - pf['settle']) * 5 + abs(pf['rate'] - 5.1) * 1.5
+def split_sentences(a, sr, n):
+    """Cut a take into its n sentences at the quiet between sentence-final words. None if the take can't be split cleanly."""
+    segs, _ = W.transcribe(librosa.resample(a, orig_sr=sr, target_sr=16000), word_timestamps=True, language='en', beam_size=1)
+    words = [w for s_ in segs for w in s_.words]
+    cuts = [(words[k].end + words[k + 1].start) / 2 for k in range(len(words) - 1) if re.search(r'[.!?]["”’]?$', words[k].word.strip())]
+    if len(cuts) != n - 1: return None
+    b = [0] + [int(c * sr) for c in cuts] + [len(a)]
+    return [(trim(a[b[k]:b[k + 1]], sr), len(re.findall(r"[A-Za-z']+", ''.join(w.word for w in words if b[k] / sr <= w.start < b[k + 1] / sr)))) for k in range(n)]
+def best_sentences(m, p, ex, cfg, temp, n):
+    sents = [x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]
+    want = [len(re.findall(r"[A-Za-z']+", x)) for x in sents]
+    if len(sents) < 2: return [best_take(m, p, ex, cfg, temp, 3)], sents
+    pool = [[] for _ in sents]
+    for k in range(n):
+        a = trim(m.generate(p, exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).numpy(), m.sr)
+        parts = split_sentences(a, m.sr, len(sents))
+        if not parts: print(f'  take {k + 1}: could not split, skipped', flush=True); continue
+        for j, (seg, heard) in enumerate(parts): pool[j].append((score_s(profile(seg, m.sr)) + abs(heard - want[j]) * 2, seg))
+        print(f'  take {k + 1}: split into {len(parts)} sentences', flush=True)
+    if any(not x for x in pool): return [best_take(m, p, ex, cfg, temp, 3)], [p]
+    pick = [min(x, key=lambda y: y[0]) for x in pool]
+    print('  sentence scores:', ' '.join(f'{x[0]:.1f}' for x in pick), flush=True)
+    return [x[1] for x in pick], sents
+def render2(m, ex, cfg, temp, n):
+    w = [np.zeros(int(m.sr * .35), np.float32)]
+    for i, p in enumerate(paras):
+        segs, sents = best_sentences(m, p, ex, cfg, temp, n)
+        for j, (seg, st_) in enumerate(zip(segs, sents)):
+            w.append(seg)
+            if j < len(segs) - 1: w.append(np.zeros(int(m.sr * (.75 if len(st_.split()) <= 7 else .55)), np.float32))
+        w.append(np.zeros(int(m.sr * (1.0 if i == 0 else 1.3)), np.float32))
+    return np.concatenate(w)
+LEVEL = 'acompressor=threshold=-28dB:ratio=3:attack=20:release=300:knee=6,'   # evens out loud/soft swings gently
 m = ChatterboxTTS.from_pretrained(device='cpu')
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=.45)
-mp3('Law 3 preview 3 - Calmer, best of 4 takes', render(m, .45, .5, .65, 4), m.sr, '')
 m.prepare_conditionals('/tmp/ref.wav', exaggeration=.6)
-mp3('Law 3 preview 4 - A little more life, best of 3 takes', render(m, .6, .5, .7, 3), m.sr, '')
+mp3('Law 3 preview 5 - Preview 4 refined', render2(m, .6, .5, .7, 5), m.sr, LEVEL)
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=.68)
+mp3('Law 3 preview 6 - Preview 4 refined, a touch more lift', render2(m, .68, .5, .7, 4), m.sr, LEVEL)
