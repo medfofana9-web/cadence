@@ -33,7 +33,7 @@ def trim(a, sr):
 def whole(m, p, ex, cfg):
     best = None
     for _ in range(2):
-        a = trim(m.generate(p, exaggeration=ex, cfg_weight=cfg, temperature=.75).squeeze(0).numpy(), m.sr)
+        a = trim(m.generate(p, exaggeration=ex, cfg_weight=cfg, temperature=.8).squeeze(0).numpy(), m.sr)
         if best is None or len(a) > len(best): best = a
         if len(best) / m.sr > len(p.split()) * .3: break
     return best
@@ -46,11 +46,11 @@ def silences(a, sr):
             if i - s >= 6 and s > 0: out.append((s * hop, i * hop))
             s = None
     return out
-def breaths(a, sr, p):
+def breaths(a, sr, p, g=(.5, .8)):
     """After each sentence: a natural settle (0.5 s); after a short, weighty sentence: a brief beat (0.8 s). Commas untouched."""
     sents = [s for s in re.split(r'(?<=[.!?])\s+', p) if s.strip()]
     if len(sents) < 2: return a
-    gaps = [.8 if len(s.split()) <= 7 else .5 for s in sents[:-1]]
+    gaps = [g[1] if len(s.split()) <= 7 else g[0] for s in sents[:-1]]
     sil = silences(a, sr)
     y = librosa.resample(a, orig_sr=sr, target_sr=16000)
     segs, _ = W.transcribe(y, word_timestamps=True, language='en', beam_size=1)
@@ -65,13 +65,14 @@ def breaths(a, sr, p):
     for (s, e), g in sorted(zip(picks, gaps), reverse=True):
         a = np.concatenate([a[:s + keep], np.zeros(max(0, int(sr * g) - 2 * keep), np.float32), a[max(s + keep, e - keep):]])
     return a
-def render(m, ex, cfg):
+def render(m, ex, cfg, gap_s=None, gap_p=1.5):
     w = [np.zeros(int(m.sr * .35), np.float32)]
     for i, p in enumerate(paras):
-        w += [breaths(whole(m, p, ex, cfg), m.sr, p), np.zeros(int(m.sr * (.9 if i == 0 else 1.1)), np.float32)]
+        a = whole(m, p, ex, cfg)
+        w += [breaths(a, m.sr, p, gap_s) if gap_s else a, np.zeros(int(m.sr * (1.0 if i == 0 else gap_p)), np.float32)]
     return np.concatenate(w)
+# Only American 10's voice: Chatterbox speaking in our Kokoro Deep American timbre (the built-in voice is out).
 m = ChatterboxTTS.from_pretrained(device='cpu')
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=.55)
-mp3('Preview A - Original narrator', render(m, .55, .5), m.sr)
-m = ChatterboxTTS.from_pretrained(device='cpu')
-mp3('Preview B - Original narrator, second timbre', render(m, .55, .5), m.sr, f'asetrate={m.sr}*0.88,aresample={m.sr},atempo={1/0.88:.5f},')
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=1.0)
+mp3('Law 3 preview 1 - American 10 as is', render(m, 1.0, .4, gap_s=(.7, .7)), m.sr, '')
+mp3('Law 3 preview 2 - American 10, warmer, slightly lower, longer beats', render(m, 1.0, .4, gap_s=(.8, 1.0)), m.sr, f'asetrate={m.sr}*0.95,aresample={m.sr},atempo={1/0.95:.5f},')
