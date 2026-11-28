@@ -170,8 +170,13 @@ def render3(m, ex, cfg, temp, n):
                 if j < len(segs) - 1: w.append(np.zeros(int(m.sr * (.95 if j in ends else .75 if len(st_.split()) <= 7 else .55)), np.float32))
         w.append(np.zeros(int(m.sr * 1.3), np.float32))
     return np.concatenate(w)
+# Preview 8's calm delivery, in a much heavier, deeper original voice. The deep timbre is built into the reference the
+# model copies (our Kokoro voice lowered, formants and all), so the model itself speaks low instead of being pitched after.
+for f in (.84, .76):
+    ff('-i', '/tmp/ref.wav', '-af', f'asetrate=24000*{f},aresample=24000,atempo={1 / f:.5f},equalizer=f=120:t=q:w=1:g=3', f'/tmp/ref{f}.wav')
 m = ChatterboxTTS.from_pretrained(device='cpu')
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=.68)
-mp3('Law 3 preview 7 - Preview 6, headings in context, best of 6', render3(m, .68, .5, .7, 6), m.sr, LEVEL)
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=.75)
-mp3('Law 3 preview 8 - Preview 7 with a little more feeling', render3(m, .75, .5, .7, 6), m.sr, LEVEL)
+WARM = LEVEL + 'equalizer=f=110:t=q:w=1:g=2,equalizer=f=2500:t=q:w=1.5:g=1.5,'
+m.prepare_conditionals('/tmp/ref0.84.wav', exaggeration=.7)
+mp3('Deep 1 - Preview 8 calm, heavy voice', render3(m, .7, .5, .7, 5), m.sr, WARM)
+m.prepare_conditionals('/tmp/ref0.76.wav', exaggeration=.7)
+mp3('Deep 2 - Preview 8 calm, heaviest voice', render3(m, .7, .5, .7, 5), m.sr, WARM)
