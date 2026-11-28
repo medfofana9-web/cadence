@@ -148,8 +148,30 @@ def render2(m, ex, cfg, temp, n):
         w.append(np.zeros(int(m.sr * (1.0 if i == 0 else 1.3)), np.float32))
     return np.concatenate(w)
 LEVEL = 'acompressor=threshold=-28dB:ratio=3:attack=20:release=300:knee=6,'   # evens out loud/soft swings gently
+# Preview 6 was the favourite. Next: headings are no longer read on their own (the model stumbles on one-word lines);
+# they're read together with the paragraph that follows, so they get context, then given their own pause.
+# More tries per paragraph (6) so each sentence has more good versions to choose from.
+def render3(m, ex, cfg, temp, n):
+    groups, cur = [], []
+    for p in paras:
+        cur.append(p)
+        if len(p.split()) > 12: groups.append(cur); cur = []      # a real paragraph closes the group
+    if cur: groups.append(cur)
+    w = [np.zeros(int(m.sr * .35), np.float32)]
+    for gi, g in enumerate(groups):
+        text = ' '.join(g)
+        ends = set(); k = 0                                       # sentence numbers that end a heading/paragraph
+        for p in g: k += len([x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]); ends.add(k - 1)
+        segs, sents = best_sentences(m, text, ex, cfg, temp, n)
+        if len(segs) == 1: w += [segs[0]]
+        else:
+            for j, (seg, st_) in enumerate(zip(segs, sents)):
+                w.append(seg)
+                if j < len(segs) - 1: w.append(np.zeros(int(m.sr * (.95 if j in ends else .75 if len(st_.split()) <= 7 else .55)), np.float32))
+        w.append(np.zeros(int(m.sr * 1.3), np.float32))
+    return np.concatenate(w)
 m = ChatterboxTTS.from_pretrained(device='cpu')
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=.6)
-mp3('Law 3 preview 5 - Preview 4 refined', render2(m, .6, .5, .7, 5), m.sr, LEVEL)
 m.prepare_conditionals('/tmp/ref.wav', exaggeration=.68)
-mp3('Law 3 preview 6 - Preview 4 refined, a touch more lift', render2(m, .68, .5, .7, 4), m.sr, LEVEL)
+mp3('Law 3 preview 7 - Preview 6, headings in context, best of 6', render3(m, .68, .5, .7, 6), m.sr, LEVEL)
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=.75)
+mp3('Law 3 preview 8 - Preview 7 with a little more feeling', render3(m, .75, .5, .7, 6), m.sr, LEVEL)
