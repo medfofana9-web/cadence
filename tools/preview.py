@@ -54,7 +54,7 @@ def breaths(a, sr, p):
     sil = silences(a, sr)
     y = librosa.resample(a, orig_sr=sr, target_sr=16000)
     segs, _ = W.transcribe(y, word_timestamps=True, language='en', beam_size=1)
-    words = [w for s in segs for w in s.words]; print('  heard:', ''.join(w.word for w in words).strip(), flush=True)
+    words = [w for s in segs for w in s.words]; print('  words heard:', len(words), flush=True)
     ends = [w.end for w in words if re.search(r'[.!?]["”’]?$', w.word.strip())][:len(gaps)]
     picks = []
     for t in ends:

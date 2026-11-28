@@ -41,5 +41,7 @@ jobs:
           tar -cf /tmp/out.tar out
           openssl enc -aes-256-cbc -pbkdf2 -pass file:/tmp/out.key -in /tmp/out.tar -out audio.enc
           openssl pkeyutl -encrypt -pubin -inkey tools/me.pub -pkeyopt rsa_padding_mode:oaep -in /tmp/out.key -out audio.key.enc
-      - uses: actions/upload-artifact@v4
-        with: { name: voice-preview, path: "audio.enc\naudio.key.enc" }
+      - name: Return encrypted audio
+        run: |
+          mv audio.enc audio.key.enc /tmp/; git checkout -q --orphan voice-preview-out; git rm -rfq . >/dev/null; mv /tmp/audio.enc /tmp/audio.key.enc .
+          git add audio.enc audio.key.enc; git commit -qm "encrypted preview $GITHUB_RUN_ID"; git push -qf origin voice-preview-out
