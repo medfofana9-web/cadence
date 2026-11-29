@@ -572,6 +572,7 @@ function render() {
   if (!nav && html === lastHTML) { gridRest = null; S.lists = keepLists; S.vlists = keepV; markPlaying(); paintTime(); return; }
   lastHTML = html; lastPage = page;
   view.innerHTML = html;
+  document.querySelectorAll('body > .az-bar').forEach(x => x.remove()); { const az = view.querySelector('.az-bar'); if (az) document.body.appendChild(az); } // the A–Z bar stays put while the page scrolls
   if (!S.freshNav) $('#main').scrollTop = y;
   afterRender();
 }
@@ -1237,13 +1238,39 @@ VIEWS.songs = () => {
   if (filter) { const f = fold(filter); list = list.filter(t => fold(`${t.title} ${t.artist} ${t.album}`).includes(f)); }
   list = sorted(list, S.settings.songSort, S.settings.songDir);
   const k = listKey(list.map(t => t.id), cat || 'Songs');
-  return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div>
-    <div class="row-actions"><button class="btn primary" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div></div>
-    <div class="toolbar">${cats.length > 1 ? `<div class="chips">${['', ...cats].map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-href="songs${c ? '/' + esc(c) : ''}">${esc(c || 'All')}</button>`).join('')}</div>` : '<div></div>'}
-    <div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="song-filter" placeholder="Filter songs" value="${esc(filter)}"></div></div>
+  const sk = S.settings.songSort || 'added', az = sk === 'title' || sk === 'artist';
+  const letters = az ? [...new Set(list.map(t => azLetter(sk === 'artist' ? t.artist : t.title)))] : [];
+  return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div><div class="row-actions desk-only"><button class="btn primary" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div></div>
+    <div class="big-btns"><button class="btn" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div>
+    <div class="song-tools"><div class="chips sort-chips">${SONG_SORTS.map(([key, l]) => `<button class="chip ${key === sk ? 'on' : ''}" data-action="song-sort" data-id="${key}">${l}</button>`).join('')}</div>
+      <div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="song-filter" placeholder="Filter songs" value="${esc(filter)}"></div></div>
+    ${cats.length > 1 ? `<div class="chips cat-chips">${['', ...cats].map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-href="songs${c ? '/' + esc(c) : ''}">${esc(c || 'All')}</button>`).join('')}</div>` : ''}
     <div class="list-meta muted">${count(list.length)} · ${total(list)}</div>
-    ${trackRows(list, { key: k, context: cat || 'Songs', cols: ['album', ...(list.some(t => Date.now() - (t.addedAt || 0) > DAY) ? ['added'] : []), ...(list.some(t => t.plays) ? ['plays'] : [])], sortKey: S.settings.songSort, sortDir: S.settings.songDir, sortScope: 'songs' })}`;
+    ${letters.length > 3 ? `<nav class="az-bar" aria-label="Jump to letter">${AZ.map(l => `<button data-action="az" data-id="${l}" class="${letters.includes(l) ? '' : 'off'}">${l}</button>`).join('')}</nav>` : ''}
+    ${trackRows(list, { key: k, context: cat || 'Songs', cols: ['album', ...(list.some(t => Date.now() - (t.addedAt || 0) > DAY) ? ['added'] : [])], sortKey: S.settings.songSort, sortDir: S.settings.songDir, sortScope: 'songs' })}`;
 };
+const SONG_SORTS = [['added', 'Recently Added'], ['title', 'A–Z'], ['artist', 'Artist'], ['plays', 'Most Played']];
+const AZ = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '#'];
+const azLetter = s => { const c = fold(String(s || '').replace(/^(the|a)\s+/i, '')).charAt(0).toUpperCase(); return c >= 'A' && c <= 'Z' ? c : '#'; };
+/** Jump the open list to the first item starting with a letter (songs, artists or albums). */
+function azJump(l) {
+  const main = $('#main'), v = $('#view');
+  const vl = v.querySelector('.vlist'), rows = v.querySelector('.tracks');
+  let top = null;
+  if (vl || rows) {
+    const ids = S.lists[(vl?.dataset.vl) || rows?.querySelector('[data-play-list]')?.dataset.playList] || [];
+    const by = S.settings.songSort === 'artist' ? 'artist' : 'title';
+    let i = ids.findIndex(id => { const c = azLetter(T(id)?.[by]); return l === '#' ? c === '#' : c >= l && c !== '#'; }); if (i < 0) i = ids.length - 1;
+    if (vl) { if (!rowH) rowH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-h')) || 56; top = vl.getBoundingClientRect().top + i * rowH; }
+    else { const el = rows.children[i]; top = el?.getBoundingClientRect().top; }
+  } else {
+    const cards = [...v.querySelectorAll('.grid .card')];
+    const el = cards.find(c => { const x = azLetter(c.querySelector('.t')?.textContent); return l === '#' ? x === '#' : x >= l && x !== '#'; }) || cards[cards.length - 1];
+    top = el?.getBoundingClientRect().top;
+  }
+  if (top == null) return;
+  main.scrollBy({ top: top - main.getBoundingClientRect().top - 70 }); haptic?.();
+}
 /** Artist pictures: a real photo when Deezer has one for this exact name, otherwise one of their covers. */
 const ARTIST_PICS = {}; let picsLoaded = false, picQueue = [], picBusy = false, picRender;
 kv.get('artistPics', {}).then(v => { Object.assign(ARTIST_PICS, v); picsLoaded = true; });
@@ -1265,7 +1292,8 @@ const artistImg = (ts, name) => {
 VIEWS.artists = () => {
   const g = [...groups('creditedArtist')].sort((a, b) => a[0].localeCompare(b[0]));
   if (!g.length) return `<div class="page-head"><h1>Artists</h1></div>${emptyLib()}`;
-  return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Artists</h1></div><span class="muted">${g.length}</span></div>${bigGrid(g, ([a, ts]) => collCard({ href: 'artist/' + a, title: a, sub: count(ts.length), tracks: ts, round: true, img: artistImg(ts, a) }))}`;
+  const letters = new Set(g.map(([a]) => azLetter(a)));
+  return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Artists</h1></div><span class="muted">${g.length}</span></div>${g.length > 24 ? `<nav class="az-bar" aria-label="Jump to letter">${AZ.map(l => `<button data-action="az" data-id="${l}" class="${letters.has(l) ? '' : 'off'}">${l}</button>`).join('')}</nav>` : ''}<div class="artist-grid">${bigGrid(g, ([a, ts]) => collCard({ href: 'artist/' + a, title: a, sub: count(ts.length), tracks: ts, round: true, img: artistImg(ts, a) }))}</div>`;
 };
 VIEWS.artist = () => {
   if (S.param === feysal.NAME) return VIEWS.feysal();
@@ -1275,17 +1303,21 @@ VIEWS.artist = () => {
   const albums = [...groups('album')].filter(([k, a]) => k.split('\u0001')[1] === name || a.some(t => mainArtist(t.artist) === name));
   const rel = [...relatedArtists([name])].map(a => [a, groups('artist').get(a)]).filter(x => x[1]).slice(0, 12);
   const listened = ts.reduce((a, t) => a + (t.plays || 0), 0);
-  return `${back()}${collHead({ img: artistImg(ts, name), tracks: popular, eyebrow: 'Artist', title: name, meta: `${count(ts.length)}${albums.length ? ` · ${albums.length} album${albums.length > 1 ? 's' : ''}` : ''}${listened ? ` · ${listened} play${listened > 1 ? 's' : ''}` : ''}`, round: true, ctxRoute: 'artist/' + name,
-    actions: `<button class="btn ghost" data-action="radio-artist" data-name="${esc(name)}"><svg><use href="#i-radio"/></svg>Artist radio</button>${dlButton(ts)}${groups('artist').has(name) ? `<button class="btn ghost" data-action="artist-genre" data-name="${esc(name)}">${esc(ts.find(t => t.genre)?.genre || 'Set genre')}</button>` : ''}` })}
+  return `${back()}${collHead({ img: artistImg(ts, name), tracks: popular, eyebrow: 'Artist', title: name, meta: `${count(ts.length)}${albums.length ? ` · ${albums.length} album${albums.length > 1 ? 's' : ''}` : ''}${listened ? ` · ${listened} play${listened > 1 ? 's' : ''}` : ''}${groups('artist').has(name) ? ` · <button class="meta-link" data-action="artist-genre" data-name="${esc(name)}">${esc(ts.find(t => t.genre)?.genre || 'Set genre')}</button>` : ''}`, round: true, ctxRoute: 'artist/' + name,
+    actions: `<button class="btn ghost" data-action="radio-artist" data-name="${esc(name)}"><svg><use href="#i-radio"/></svg>Artist radio</button>${dlButton(ts)}` })}
     <section class="section"><div class="section-head"><h2>${listened ? 'Popular in your library' : 'Songs'}</h2></div>${trackRows(popular.slice(0, ts.length > 8 ? 5 : 8), { context: name, header: false, cols: ['album'] })}</section>
     ${albums.length ? shelf('Albums', albums.map(([k, a]) => collCard({ href: 'album/' + k, title: k.split('\u0001')[0], sub: a[0].year || count(a.length), tracks: a })).join('')) : ''}
     ${ts.length > 8 ? `<section class="section"><div class="section-head"><h2>All songs</h2></div>${trackRows(sorted(ts, 'title', 1), { context: name, cols: ['album', 'plays'] })}</section>` : ''}
     ${rel.length ? shelf('Similar Artists', rel.map(([a, x]) => collCard({ href: 'artist/' + a, title: a, sub: 'Artist', tracks: x, round: true, img: artistImg(x, a) })).join('')) : ''}`;
 };
 VIEWS.albums = () => {
-  const g = [...groups('album')].sort((a, b) => a[0].localeCompare(b[0]));
+  const as = S.settings.albumSort || 'title', newest = ts => Math.max(...ts.map(t => t.addedAt || 0));
+  const g = [...groups('album')].sort(as === 'added' ? (a, b) => newest(b[1]) - newest(a[1]) : as === 'artist' ? (a, b) => (a[0].split('\u0001')[1] || '').localeCompare(b[0].split('\u0001')[1] || '') || a[0].localeCompare(b[0]) : (a, b) => a[0].localeCompare(b[0]));
   if (!g.length) return `<div class="page-head"><h1>Albums</h1></div>${visible().length ? '<div class="empty-state small"><h2>No albums yet</h2><p>Songs with an album name show up here. You can add one from a song’s Edit info.</p></div>' : emptyLib()}`;
-  return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Albums</h1></div><span class="muted">${g.length}</span></div>${bigGrid(g, ([k, ts]) => { const [al, ar] = k.split('\u0001'); return collCard({ href: 'album/' + k, title: al, sub: ar, tracks: ts }); })}`;
+  const letters = new Set(g.map(([k]) => azLetter(k.split('\u0001')[0])));
+  return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Albums</h1></div><span class="muted">${g.length}</span></div>
+    <div class="chips sort-chips alb-sort">${[['title', 'A–Z'], ['added', 'Recently Added'], ['artist', 'Artist']].map(([k, l]) => `<button class="chip ${k === as ? 'on' : ''}" data-action="album-sort" data-id="${k}">${l}</button>`).join('')}</div>
+    ${as === 'title' && g.length > 24 ? `<nav class="az-bar" aria-label="Jump to letter">${AZ.map(l => `<button data-action="az" data-id="${l}" class="${letters.has(l) ? '' : 'off'}">${l}</button>`).join('')}</nav>` : ''}${bigGrid(g, ([k, ts]) => { const [al, ar] = k.split('\u0001'); return collCard({ href: 'album/' + k, title: al, sub: ar, tracks: ts }); })}`;
 };
 VIEWS.album = () => {
   { const [al, ar] = String(S.param).split('\u0001'); if (ar === feysal.NAME) { const a = feysal.ALBUMS.find(x => x.title === al); return VIEWS.feysal(a?.k); } }
@@ -1336,12 +1368,18 @@ VIEWS.mood = () => {
   const ts = moodList(S.param);
   return `${back()}${collHead({ img: null, tracks: shuffleArr(ts), eyebrow: 'Mood', title: m.title, ctxRoute: 'mood/' + S.param, meta: `${esc(m.note || 'Matched by genre')} · ${count(ts.length)}` })}${trackRows(ts, { context: m.title, cols: ['album'] })}`;
 };
+function recentAlbumsShelf() {
+  const newest = ts => Math.max(...ts.map(t => t.addedAt || 0));
+  const g = [...groups('album')].filter(([, ts]) => !ts.some(isBook)).sort((a, b) => newest(b[1]) - newest(a[1])).slice(0, 12);
+  return g.length >= 3 ? shelf('Recently Added', g.map(([k, ts]) => collCard({ href: 'album/' + k, title: k.split('\u0001')[0], sub: k.split('\u0001')[1], tracks: ts })).join(''), { more: 'albums' }) : '';
+}
 VIEWS.library = () => {
   const pls = [...S.playlists.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const row = (href, icon, label, n) => `<a class="lib-row" href="#/${href}"><svg><use href="#i-${icon}"/></svg><span>${label}</span><span class="muted">${n ?? ''}</span><svg class="chev"><use href="#i-back"/></svg></a>`;
   const smarts = Object.entries(SMART).filter(([, d]) => !d.moment).map(([k, d]) => [k, d, d.get(visible())]).filter(x => x[2].length);
   return `<div class="page-head"><h1>Library</h1><a class="icon-btn" href="#/settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></a></div>
     <div class="lib-rows">${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${row('songs', 'note', 'Songs', visible().length)}${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') + row('insights', 'chart', 'Your listening', '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
+    ${recentAlbumsShelf()}
     ${momentShelf()}
     <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions"><a class="see-all" data-action="pick-playlists">Import from Apple Music</a><a class="see-all" data-action="new-playlist">New playlist</a></div></div>
     ${pls.length ? `<div class="grid">${pls.map(p => collCard({ href: 'playlist/' + p.id, title: p.name, sub: count(p.tracks.length), tracks: p.tracks.map(id => T(id)).filter(Boolean), img: S.plCovers.get(p.id) })).join('')}</div>` : '<p class="muted">No playlists yet.</p>'}</section>
@@ -3166,6 +3204,9 @@ document.addEventListener('click', async e => {
       case 'imp-cancel': IMP.cancel = true; return toast('Stopping after the songs in progress…');
       case 'imp-retry': return importFiles(IMP.jobs.filter(j => j.state === 'error').map(j => j.file), { retry: true });
       case 'imp-clear': IMP.jobs = []; return render();
+      case 'song-sort': S.settings.songSort = id; S.settings.songDir = ['title', 'artist', 'album'].includes(id) ? 1 : -1; await saveSettings(); return render();
+      case 'az': return azJump(id);
+      case 'album-sort': S.settings.albumSort = id; await saveSettings(); return render();
       case 'sort-col': { const k = a.dataset.sort; if (S.settings.songSort === k) S.settings.songDir *= -1; else { S.settings.songSort = k; S.settings.songDir = ['title', 'artist', 'album'].includes(k) ? 1 : -1; } await saveSettings(); return render(); }
       case 'toggle-setting': S.settings[a.dataset.key] = !S.settings[a.dataset.key]; a.classList.toggle('on', S.settings[a.dataset.key]); S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); await saveSettings(); if (['hideExplicit'].includes(a.dataset.key)) { S.ver++; S.indexDirty = true; render(); } if (a.dataset.key === 'askUnsure') { renderBadge(); render(); } return;
       case 'set': S.settings[a.dataset.key] = a.dataset.val; S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); await saveSettings(); return render();

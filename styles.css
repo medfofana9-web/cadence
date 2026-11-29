@@ -1818,3 +1818,30 @@ body:not(.is-paused) .dr-play .when-paused{display:none}
 .rd-note-in{width:100%;min-height:110px;resize:vertical;padding:12px;font:inherit}
 .rd-note-acts{display:flex;justify-content:flex-end;margin-top:12px}
 .rd-s.hl-join{box-shadow:.32em 0 0 color-mix(in srgb,var(--hl) 34%,transparent)}
+/* Songs / Albums / Artists: big buttons, sort chips, A–Z jump bar */
+.big-btns{display:none}
+.song-tools{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:4px 0 10px;flex-wrap:wrap}
+.sort-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0}
+.sort-chips::-webkit-scrollbar{display:none}
+.sort-chips .chip{flex:none}
+.alb-sort{margin:-6px 0 18px}
+.cat-chips{margin:0 0 8px}
+@media (max-width:760px){.desk-only{display:none!important}.page-head:has(+ .big-btns){margin-bottom:14px}}
+.az-bar{position:fixed;right:4px;top:50%;transform:translateY(-50%);z-index:30;display:flex;flex-direction:column;align-items:center;padding:4px 0;border-radius:10px}
+.az-bar button{font:700 10.5px/1 var(--font);color:var(--accent);width:22px;height:clamp(11px,2.3vh,17px);display:grid;place-items:center;background:none;border:0;padding:0}
+.az-bar button.off{opacity:.3}
+.meta-link{color:inherit;font:inherit;text-decoration:underline;text-decoration-color:rgba(127,127,127,.5);text-underline-offset:3px;background:none;border:0;padding:0;cursor:pointer}
+@media (min-width:761px){
+  .song-tools .filter-box{margin-left:auto}
+  .az-bar{right:10px}
+}
+@media (max-width:760px){
+  .big-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 14px}
+  .big-btns .btn{height:46px;justify-content:center;border-radius:12px;background:var(--surface-2);color:var(--accent);font-size:16px;font-weight:650}
+  .big-btns .btn svg{fill:currentColor}
+  .song-tools{flex-direction:column;align-items:stretch;gap:10px}
+  .song-tools .filter-box{width:100%}
+  .artist-grid .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 12px}
+  .artist-grid .card .t{font-size:13px;text-align:center}.artist-grid .card .s{font-size:12px;text-align:center}
+  body:has(> .az-bar) #view .tracks,body:has(> .az-bar) #view .vlist,body:has(> .az-bar) #view .grid{margin-right:14px}
+}
