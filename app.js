@@ -975,7 +975,6 @@ VIEWS.home = () => {
       <div class="row-actions">${cur ? `<button class="btn primary" data-action="toggle"><span class="when-playing"><svg><use href="#i-pause"/></svg>Pause</span><span class="when-paused"><svg><use href="#i-play"/></svg>${resumeAt ? `Resume at ${fmt(resumeAt)}` : 'Resume'}</span></button>` : `<button class="btn primary" data-play-list="${heroKey}" data-i="0"><svg><use href="#i-play"/></svg>Play</button>`}
       ${hero.kind === 'ayah' || hero.kind === 'surahrec' ? `<a class="btn ghost" href="#/quran/${hero.surah}"><svg><use href="#i-quran"/></svg>Open reader</a>` : hero.kind === 'episode' ? `<a class="btn ghost" href="#/show/${hero.showId}"><svg><use href="#i-podcast"/></svg>Show</a>` : hero.kind === 'yt' ? `<a class="btn ghost" href="#/feysal/${hero.albumKey}"><svg><use href="#i-quran"/></svg>All recitations</a>` : `<button class="btn ghost" data-action="radio" data-id="${hero.id}"><svg><use href="#i-radio"/></svg>Song radio</button>`}</div></div>
   </section>` : ''}
-  ${flowCard(hero)}
   ${contRow(cont)}
   ${S.wantNew ? (() => { const got = wants().filter(w => w.arrived).sort((a, b) => b.arrived - a.arrived).slice(0, S.wantNew); return `<a class="check-banner want-banner" href="#/import/want"><div class="cb-stack">${got.slice(0, 3).map(w => `<img src="${esc(w.art)}" alt="">`).join('')}</div><div><b>${count(S.wantNew)} from your Want list ${S.wantNew === 1 ? 'is' : 'are'} here</b><span>${esc(got.slice(0, 2).map(w => w.title).join(', '))}${S.wantNew > 2 ? ' and more' : ''}</span></div><svg class="chev"><use href="#i-back"/></svg></a>`; })() : ''}
   ${(() => { const n = reviewList().length; return n ? `<a class="check-banner" href="#/review"><div class="cb-stack">${reviewList().slice(0, 3).map(t => `<img src="${artOf(t)}" alt="">`).join('')}</div><div><b>${count(n)} to check</b><span>Quick look at names Fof Music wasn’t sure about</span></div><svg class="chev"><use href="#i-back"/></svg></a>` : ''; })()}
@@ -1001,7 +1000,7 @@ function homeHead(f) {
   const nm = firstName(), day = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   return `<div class="page-head home-head"><div><div class="home-date">${esc(day)}</div><h1>${greeting()}${nm ? ', ' + esc(nm) : ''}</h1></div>
     <div class="home-acts"><a class="btn drive-btn" href="#/drive" aria-label="Drive mode"><svg><use href="#i-car"/></svg><span>Drive</span></a></div></div>
-  <div class="chips home-chips" role="tablist">${HOME_F.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" role="tab" aria-selected="${f === k}" data-action="home-f" data-id="${k}">${l}</button>`).join('')}</div>`;
+  <div class="chips home-chips" role="tablist"><button class="chip flow-chip" data-action="flow" aria-label="Start FOF Flow">${icon('play')}Flow</button>${HOME_F.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" role="tab" aria-selected="${f === k}" data-action="home-f" data-id="${k}">${l}</button>`).join('')}</div>`;
 }
 function flowCard(seed) {
   const h = new Date().getHours(), when = h < 5 ? 'late night' : h < 12 ? 'this morning' : h < 17 ? 'this afternoon' : 'tonight';

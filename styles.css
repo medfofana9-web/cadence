@@ -1780,3 +1780,6 @@ body:not(.is-paused) .dr-play .when-paused{display:none}
 .rel-tile b{font-size:14px;font-weight:600}.rel-tile em{font-style:normal;font-size:12.5px;color:var(--muted)}
 .rel-pv{font-size:13px;color:var(--muted);flex:none}
 @media (max-width:760px){.rel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.home-chips .flow-chip{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(140deg,#ff375f,#bf5af2);color:#fff;font-weight:650}
+.home-chips .flow-chip svg{width:11px;height:11px}
+.home-chips .flow-chip:active{transform:scale(.96)}
