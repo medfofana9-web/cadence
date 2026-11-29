@@ -170,13 +170,58 @@ def render3(m, ex, cfg, temp, n):
                 if j < len(segs) - 1: w.append(np.zeros(int(m.sr * (.95 if j in ends else .75 if len(st_.split()) <= 7 else .55)), np.float32))
         w.append(np.zeros(int(m.sr * 1.3), np.float32))
     return np.concatenate(w)
-# Preview 8's calm delivery, in a much heavier, deeper original voice. The deep timbre is built into the reference the
-# model copies (our Kokoro voice lowered, formants and all), so the model itself speaks low instead of being pitched after.
-for f in (.84, .76):
-    ff('-i', '/tmp/ref.wav', '-af', f'asetrate=24000*{f},aresample=24000,atempo={1 / f:.5f},equalizer=f=120:t=q:w=1:g=3', f'/tmp/ref{f}.wav')
+# Preview 8, improved: (1) every sentence must come to rest - a take whose last words don't fall in pitch scores worse;
+# (2) a sentence that still scores badly after the whole-paragraph takes gets extra tries, each read together with the
+# sentence before it (so it keeps context) and then cut out of that read.
+def final_drop(a, sr):
+    y = librosa.resample(a, orig_sr=sr, target_sr=16000)
+    f0, _, _ = librosa.pyin(y, fmin=60, fmax=260, sr=16000, frame_length=1024, hop_length=160)
+    v = f0[~np.isnan(f0)]
+    if len(v) < 15: return 0.0
+    return float(12 * np.log2(np.median(v[-max(5, len(v) * 3 // 10):]) / np.median(v)))
+def score_s2(seg, sr, heard, want):
+    return score_s(profile(seg, sr)) + max(0, final_drop(seg, sr) + 2) * 1.5 + abs(heard - want) * 2
+def best_sentences2(m, p, ex, cfg, temp, n, retries=4, bar=8):
+    sents = [x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]
+    want = [len(re.findall(r"[A-Za-z']+", x)) for x in sents]
+    pool = [[] for _ in sents]
+    for k in range(n):
+        a = trim(m.generate(p, exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).numpy(), m.sr)
+        parts = split_sentences(a, m.sr, len(sents)) if len(sents) > 1 else [(a, len(re.findall(r"[A-Za-z']+", p)))]
+        if not parts: continue
+        for j, (seg, heard) in enumerate(parts): pool[j].append((score_s2(seg, m.sr, heard, want[j]), seg))
+    for j in range(len(sents)):
+        best = min(pool[j], key=lambda y: y[0]) if pool[j] else (99, None)
+        tries = 0
+        while best[0] > bar and tries < retries and j > 0:
+            tries += 1
+            a = trim(m.generate(sents[j - 1] + ' ' + sents[j], exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).numpy(), m.sr)
+            parts = split_sentences(a, m.sr, 2)
+            if parts:
+                sc = score_s2(parts[1][0], m.sr, parts[1][1], want[j])
+                if sc < best[0]: best = (sc, parts[1][0])
+        pool[j] = best
+        print(f'  sentence {j + 1}: score {best[0]:.1f} after {tries} extra tries', flush=True)
+    return [x[1] for x in pool], sents
+def render4(m, ex, cfg, temp, n):
+    groups, cur = [], []
+    for p in paras:
+        cur.append(p)
+        if len(p.split()) > 12: groups.append(cur); cur = []
+    if cur: groups.append(cur)
+    w = [np.zeros(int(m.sr * .35), np.float32)]
+    for g in groups:
+        ends = set(); k = 0
+        for p in g: k += len([x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]); ends.add(k - 1)
+        segs, sents = best_sentences2(m, ' '.join(g), ex, cfg, temp, n)
+        for j, (seg, st_) in enumerate(zip(segs, sents)):
+            if seg is None: continue
+            w.append(seg)
+            if j < len(segs) - 1: w.append(np.zeros(int(m.sr * (.95 if j in ends else .75 if len(st_.split()) <= 7 else .55)), np.float32))
+        w.append(np.zeros(int(m.sr * 1.3), np.float32))
+    return np.concatenate(w)
 m = ChatterboxTTS.from_pretrained(device='cpu')
-WARM = LEVEL + 'equalizer=f=110:t=q:w=1:g=2,equalizer=f=2500:t=q:w=1.5:g=1.5,'
-m.prepare_conditionals('/tmp/ref0.84.wav', exaggeration=.7)
-mp3('Deep 1 - Preview 8 calm, heavy voice', render3(m, .7, .5, .7, 5), m.sr, WARM)
-m.prepare_conditionals('/tmp/ref0.76.wav', exaggeration=.7)
-mp3('Deep 2 - Preview 8 calm, heaviest voice', render3(m, .7, .5, .7, 5), m.sr, WARM)
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=.75)
+mp3('Law 3 preview 9 - Preview 8, every sentence settles', render4(m, .75, .5, .7, 6), m.sr, LEVEL)
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=.72)
+mp3('Law 3 preview 10 - Preview 9, a shade calmer', render4(m, .72, .5, .65, 6), m.sr, LEVEL)
