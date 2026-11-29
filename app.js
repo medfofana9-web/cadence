@@ -965,6 +965,7 @@ VIEWS.home = () => {
   const cur = current();
   const recent = SMART['recently-played'].get();
   const hero = cur || recent[0] || [...all].sort(byAdded)[0];
+  S.heroId = hero?.id;
   const resumeAt = cur && engine.el.paused ? (spotNow() > 5 ? spotNow() : 0) : 0;
   const heroKey = listKey([hero.id], 'Home');
   // recent places first, then fill with mixes and your own lists so the grid never looks empty
@@ -2191,6 +2192,7 @@ function paintNow(t) {
   $('#now-from').textContent = P.mode === 'flow' ? 'Fof Flow' : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
   document.title = `${t.title} · ${t.artist}`;
+  if (S.route === 'home' && S.heroId && S.heroId !== t.id) setTimeout(() => { if (S.route === 'home' && S.heroId !== current()?.id) render(); }, 0); // Home's big card follows the song that's actually playing
   setNowBg(t.colors);
   setBackdrop(t.colors);
   $('#player').style.cssText = ambient(t.colors);
@@ -5554,7 +5556,7 @@ const ACT2 = {
 };
 
 /* for checking things from the console */
-window.__fof = { epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC };
+window.__fof = { paintNow, epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC };
 
 /* =====================================================================
    Mac app: imports new songs from your folders in the background and
