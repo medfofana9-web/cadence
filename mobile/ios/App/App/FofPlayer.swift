@@ -14,6 +14,7 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "position", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setVolume", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setRate", returnType: CAPPluginReturnPromise),
@@ -98,6 +99,20 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func pause(_ call: CAPPluginCall) {
         let i = call.getInt("id") ?? 0
         DispatchQueue.main.async { self.wantPlay[i] = false; self.players[i].pause(); self.updateElapsed(); call.resolve() }
+    }
+    @objc func position(_ call: CAPPluginCall) {
+        let i = call.getInt("id") ?? 0
+        guard players.indices.contains(i) else { return call.reject("bad player") }
+        DispatchQueue.main.async {
+            let player = self.players[i]
+            let time = player.currentTime().seconds
+            let duration = player.currentItem?.duration.seconds ?? 0
+            call.resolve([
+                "t": time.isFinite ? time : 0,
+                "d": duration.isFinite ? duration : 0,
+                "playing": player.timeControlStatus == .playing
+            ])
+        }
     }
     @objc func seek(_ call: CAPPluginCall) {
         let i = call.getInt("id") ?? 0, t = call.getDouble("time") ?? 0

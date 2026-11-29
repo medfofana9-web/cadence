@@ -218,12 +218,14 @@ async function adoptPlayer(r, { live = false } = {}) {
   if (!r?.queue?.length || r.dev === DEV.id || !engine.el.paused) return;
   if (!live && (r.at || 0) <= (P.activeAt || 0) + 1000) return;
   const curId = r.queue[r.idx]; if (!T(curId)) return;
-  // still playing over there (or was, moments ago): carry on here at the same moment, playing
-  const play = !document.hidden && r.playing && (live || Date.now() - (r.sentAt || 0) < 3 * 60000);
+  // Ask before transferring playback to or from the iPhone.
+  const canContinue = !document.hidden && r.playing && (live || Date.now() - (r.sentAt || 0) < 3 * 60000);
+  const confirmHandoff = canContinue && (NATIVE || r.devName === 'iPhone');
+  const play = canContinue && !confirmHandoff;
   const time = Math.max(0, (r.time || 0) + (play ? Math.max(0, Date.now() - (r.sentAt || Date.now())) / 1000 : 0));
   const len = T(curId).duration || 0; const at0 = len && time > len - 3 ? Math.max(0, len - 3) : time;
   const same = current()?.id === curId;
-  if (same && Math.abs(spotNow() - at0) < 4 && !play) { P.activeAt = r.at; savePlayer(true); return; } // already here
+  if (same && Math.abs(spotNow() - at0) < 4 && !canContinue) { P.activeAt = r.at; savePlayer(true); return; } // already here
   const queue = r.queue.filter(id => T(id)), idx = queue.indexOf(curId);
   Object.assign(P, { queue, idx, shuffle: !!r.shuffle, repeat: r.repeat || 'off', context: r.context || '', contextRoute: r.contextRoute || '', mode: r.mode || null, seed: r.seed || null, autoAdded: new Set(), activeAt: r.at, resumeId: curId, resumeAt: at0 });
   const ok = same ? true : await loadTrack(curId, { autoplay: play, quiet: true });
@@ -233,6 +235,14 @@ async function adoptPlayer(r, { live = false } = {}) {
   if (P.panel === 'queue') renderQueue();
   if (S.route === 'home') render();
   const from = r.devName || 'other device', title = T(curId).title;
+  if (ok && confirmHandoff) return toast(`Continue “${title}” from your ${from}?`, ['Play here', () => {
+    if (current()?.id !== curId || !engine.el.paused) return;
+    const ahead = Math.max(0, Date.now() - (r.sentAt || Date.now())) / 1000;
+    const position = Math.min(at0 + ahead, len ? Math.max(0, len - 3) : Infinity);
+    P.resumeAt = position;
+    engine.el.currentTime = position;
+    engine.el.play();
+  }]);
   if (!play) return toast(`Picked up from your ${from}: ${title}${at0 > 5 ? ' at ' + fmt(at0) : ''}`);
   // a browser may refuse to start sound until you tap once: offer the button
   setTimeout(() => { if (engine.el.paused && current()?.id === curId) toast(`Continue “${title}” from your ${from}?`, ['Play here', () => engine.el.play()]); else toast(`Continuing from your ${from}`); }, 1500);
@@ -256,7 +266,7 @@ function liveSay(t) { if (LIVE.on) cloud.liveSend({ t, dev: DEV.id, devName: DEV
 function liveHello() {
   // only when you're actually using this device: a Mac window sitting open in the background, reconnecting after sleep,
   // must never pull the music away from the phone in your hand
-  if (!LIVE.on || document.hidden || Date.now() - (LIVE.userAt || 0) > 10000) return;
+  if (!LIVE.on || !engine.el.paused || document.hidden || Date.now() - (LIVE.userAt || 0) > 10000) return;
   LIVE.helloAt = Date.now(); liveSay('hello');
   clearTimeout(LIVE.retry);
   LIVE.retry = setTimeout(() => { if (engine.el.paused && LIVE.helloAt) { LIVE.helloAt = Date.now(); liveSay('hello'); LIVE.retry = setTimeout(() => { if (engine.el.paused && LIVE.helloAt) { LIVE.helloAt = Date.now(); liveSay('hello'); } }, 5000); } }, 3000);
@@ -2304,7 +2314,7 @@ for (const el of engine.all) {
   el.addEventListener('timeupdate', mine(onTime));
   el.addEventListener('loadedmetadata', mine(() => { const t = current(); if (t && isFinite(el.duration) && (!t.duration || Math.abs(t.duration - el.duration) > 2)) { t.duration = el.duration; saveTrack(t, { sync: false }); } onTime(); }));
   el.addEventListener('play', mine(() => { P.tick = 0; updatePlayIcons(); }));
-  el.addEventListener('playing', mine(() => { if (!P.isPlaying) liveSay('take'); P.isPlaying = true; P.activeAt = Date.now(); }));
+  el.addEventListener('playing', mine(() => { LIVE.helloAt = 0; if (!P.isPlaying) liveSay('take'); P.isPlaying = true; P.activeAt = Date.now(); }));
   // iPhone ignores a jump made before a song starts loading; make it once playback begins
   el.addEventListener('playing', mine(() => { if (P.resumeAt && current()?.id === P.resumeId) { const at = P.resumeAt; P.resumeAt = 0; P.resumeId = null; if (Math.abs(el.currentTime - at) > 2 && (!el.duration || at < el.duration - 1)) el.currentTime = at; } }));
   el.addEventListener('pause', mine(() => { P.tick = 0; if (P.isPlaying) { P.isPlaying = false; P.activeAt = Date.now(); queueStatePush(); } updatePlayIcons(); savePlayer(); }));
@@ -2346,6 +2356,17 @@ for (const el of engine.all) {
 function bindSeek(sel) {
   const r = $(sel);
   let drag = null, endedAt = 0, idle = null;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    if (drag) {
+      drag = null;
+      endedAt = Date.now();
+      r.classList.remove('dragging');
+    }
+    clearTimeout(idle);
+    idle = null;
+    seeking = false;
+  });
   // A drag that loses its last event must never leave the bar frozen: when nothing is holding it, let go.
   const release = () => { clearTimeout(idle); idle = null; if (!drag && seeking) { seeking = false; paintTime(); } };
   const duration = () => {
