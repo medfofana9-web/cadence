@@ -252,7 +252,8 @@ if text.startswith('#CHUNK'):
             cur.append(x)
         if cur: out.append(' '.join(cur))
         return out
-    m = ChatterboxTTS.from_pretrained(device='cpu'); m.prepare_conditionals('/tmp/ref.wav', exaggeration=.72)
+    cv = os.environ.get('CHUNK_VOICE')  # e.g. af_heart: the warm female narrator
+    m = ChatterboxTTS.from_pretrained(device='cpu'); m.prepare_conditionals(f'/tmp/ref_{cv}.wav' if cv else '/tmp/ref.wav', exaggeration=.72)
     w = [np.zeros(int(m.sr * .2), np.float32)]
     paras2 = [x for x in paras if x.strip('#') != 'CHUNK']
     for pi, p in enumerate(paras2):

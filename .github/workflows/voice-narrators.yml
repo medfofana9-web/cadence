@@ -9,11 +9,11 @@ permissions:
 jobs:
   preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
-      matrix: { v: [0,1,2,3] }      # one preview per machine, in parallel
-    env: { V: "${{ matrix.v }}", NARRATOR_SET: "1" }
+      matrix: { v: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19] }      # one slice of the chapter per machine
+    env: { V: "${{ matrix.v }}", CHUNK_VOICE: af_heart }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
