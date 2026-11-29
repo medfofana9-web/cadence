@@ -6,6 +6,7 @@ import { Engine, IS_IOS } from './lib/engine.js';
 import { NativeAudio } from './lib/native.js';
 import * as pods from './lib/podcasts.js';
 import * as quran from './lib/quran.js';
+import * as hadith from './lib/hadith.js';
 import * as feysal from './lib/feysal.js';
 import { YtAudio } from './lib/yt.js';
 import * as narrator from './lib/voice.js';
@@ -82,7 +83,7 @@ const visible = () => [...S.tracks.values()].filter(t => t.category !== 'Audiobo
 /** Audiobooks: chapters are library files tagged “Audiobook”; album = book, artist = author. */
 const isBook = t => !!t && t.category === 'Audiobooks';
 /** What kind of listening this is, so the player shows the right controls. */
-const playCtx = t => !t ? 'music' : isBook(t) ? 'book' : (['ayah', 'surahrec', 'yt'].includes(t.kind) || t.category === 'Quran & Recitation') ? 'quran' : (t.kind === 'episode' || t.category === 'Talks & Lectures') ? 'talk' : 'music';
+const playCtx = t => !t ? 'music' : isBook(t) ? 'book' : (['ayah', 'surahrec', 'yt'].includes(t.kind) || t.category === 'Quran & Recitation') ? 'quran' : (t.kind === 'episode' || t.kind === 'hadith' || t.category === 'Talks & Lectures') ? 'talk' : 'music';
 const byAdded = (a, b) => (b.addedAt || 0) - (a.addedAt || 0);
 
 let toastT;
@@ -292,7 +293,7 @@ function queueStatePush(now) {
   P.pushedAt = Date.now();
   pushT = setTimeout(() => {
     const { volume, ...settings } = S.settings;
-    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
+    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], hadith: S.hadithSpot || null, hadithSaved: S.hadithSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
   }, now ? 0 : 4000);
 }
 
@@ -314,6 +315,8 @@ async function boot() {
   S.recentHits = await kv.get('recentHits', []);
   S.marks = await kv.get('marks', []);
   S.quranSaved = await kv.get('quranSaved', []);
+  S.hadithSpot = await kv.get('hadithSpot', null);
+  S.hadithSaved = await kv.get('hadithSaved', []);
   CHECK.lists = await kv.get('playlistChecks', []);
   S.skipLog = await kv.get('skipLog', {}); S.bookQueue = await kv.get('bookQueue', []); S.bookmarks = await kv.get('bookmarks', []); S.want = await kv.get('want', []); S.wantNew = await kv.get('wantNew', 0);
   S.cleanNoArt = await kv.get('cleanNoArt', []); S.qOff = await kv.get('qOff', {}); S.offPaths = await kv.get('offPaths', {}); S.deskPaths = window.fofDesktop ? await kv.get('deskPaths', {}) : {};
@@ -469,6 +472,8 @@ function mergeState(d) {
   if (d.want) { const m = new Map((S.want || []).map(w => [w.key + (w.arrived ? '+' : ''), w])); for (const w of d.want) { const k = w.key + (w.arrived ? '+' : ''); if (!m.has(k) && !(w.arrived ? false : (S.want || []).some(x => x.key === w.key && x.arrived))) m.set(k, w); } S.want = [...m.values()].sort((a, b) => b.at - a.at); kv.set('want', S.want); }
   if (d.quranSaved) { const m = new Map((S.quranSaved || []).map(x => [x.s + ':' + x.v, x])); for (const x of d.quranSaved) if (!m.has(x.s + ':' + x.v)) m.set(x.s + ':' + x.v, x); S.quranSaved = [...m.values()]; kv.set('quranSaved', S.quranSaved); }
   if (d.quran && (d.quran.at || 0) > (S.quranSpot?.at || 0)) { S.quranSpot = d.quran; kv.set('quranSpot', S.quranSpot); }
+  if (d.hadithSaved) { const m = new Map((S.hadithSaved || []).map(x => [x.k + ':' + x.n, x])); for (const x of d.hadithSaved) if (!m.has(x.k + ':' + x.n)) m.set(x.k + ':' + x.n, x); S.hadithSaved = [...m.values()]; kv.set('hadithSaved', S.hadithSaved); }
+  if (d.hadith && (d.hadith.at || 0) > (S.hadithSpot?.at || 0)) { S.hadithSpot = d.hadith; kv.set('hadithSpot', S.hadithSpot); }
   if (d.player) adoptPlayer(d.player);
   kv.set('log', S.log); kv.set('history', S.history); kv.set('ctxs', S.ctxs); kv.set('dupIgnore', S.dupIgnore);
 }
@@ -555,7 +560,7 @@ function route(ev) {
   const libRoutes = ['songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import', 'dz-artist', 'dz-album'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
-    a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && ['feysal', 'reciters'].includes(S.route)) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
+    a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
   });
   $$('#sidebar-playlists .nav-link').forEach(a => a.classList.toggle('active', (S.route === 'playlist' || S.route === 'smart') && a.dataset.pl === S.param));
   render();
@@ -599,6 +604,7 @@ function afterRender() {
   if (S.route === 'podcasts') bindPodSearch();
   if (S.route === 'books') { const q = $('#bk-q'), so = $('#bk-sort'); if (q) q.oninput = () => { S.bookQ = q.value; clearTimeout(q._t); q._t = setTimeout(() => { render(); const n = $('#bk-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); }; if (so) so.onchange = () => { S.bookSort = so.value; render(); }; }
   if (S.route === 'quran' || S.route === 'reciters') bindQuran();
+  if (S.route === 'hadith') bindHadith();
   paintTime();
   requestAnimationFrame(() => $$('.shelf').forEach(sh => sh.closest('.section')?.classList.toggle('fits', sh.scrollWidth <= sh.clientWidth + 4)));
   fillBigGrid();
@@ -1053,6 +1059,10 @@ function continueItems(only) {
     const q = S.quranSpot, s = qList()?.[q.surah - 1];
     out.push({ at: q.at || 0, html: contCard({ quran: true, eb: 'Quran', t: s ? `${s.englishName}` : `Surah ${q.surah}`, s: `Verse ${q.ayah}${s ? ' of ' + s.numberOfAyahs : ''}`, ar: s ? surahName(s) : '', pct: s ? q.ayah / s.numberOfAyahs * 100 : 0, act: 'data-action="q-resume"' }) });
   }
+  if (want('quran') && S.hadithSpot) {
+    const h = S.hadithSpot, c = hadith.coll(h.k);
+    if (c) out.push({ at: h.at || 0, html: contCard({ quran: true, eb: 'Hadith', t: hdRef(h.k, h.n), s: c.books.length === 1 ? c.by : c.books.find(x => x[0] === h.b)?.[1] || '', ar: c.ar, pct: 0, act: 'data-action="hd-resume"' }) });
+  }
   return out.sort((a, b) => b.at - a.at).slice(0, 12).map(x => x.html);
 }
 function contCard({ img, book, quran, eb, t, s, ar, pct, act, href }) {
@@ -1199,7 +1209,7 @@ VIEWS.search = () => {
     const gs = [...groups('mix')].sort((a, b) => b[1].length - a[1].length);
     return `<div class="page-head"><h1>Search</h1></div>${input}
       ${recentHtml()}
-      <section class="section"><div class="section-head"><h2>Jump to</h2></div><div class="chips sr-jump">${[['books', 'Audiobooks'], ['podcasts', 'Podcasts'], ['quran', 'Quran'], ['liked', 'Liked Songs'], ['library', 'Playlists']].map(([r, l]) => `<a class="chip" href="#/${r}">${l}</a>`).join('')}</div></section>
+      <section class="section"><div class="section-head"><h2>Jump to</h2></div><div class="chips sr-jump">${[['books', 'Audiobooks'], ['podcasts', 'Podcasts'], ['quran', 'Quran'], ['hadith', 'Hadith'], ['liked', 'Liked Songs'], ['library', 'Playlists']].map(([r, l]) => `<a class="chip" href="#/${r}">${l}</a>`).join('')}</div></section>
       ${gs.length ? `<section class="section"><div class="section-head"><h2>Your genres</h2></div><div class="genre-grid">${gs.map(([k, ts]) => { const c = colorsOf(ts); return `<div class="genre" data-href="mix/${esc(k)}" style="${ambient(c)}"><span>${esc(k)}</span><small>${count(mixTracks(k).length)}</small><img loading="lazy" src="${artOf(ts.find(t => S.thumbs.has(t.id)) || ts[0])}" alt=""></div>`; }).join('')}</div></section>` : ''}`;
   }
   const filter = S.searchView || 'all';
@@ -2038,6 +2048,7 @@ VIEWS.settings = () => {
    ===================================================================== */
 async function srcFor(t) {
   if (t.kind === 'yt') return 'yt:' + t.vid;
+  if (t.kind === 'hadith' && !t.local) { if (!HD.wait.has(t.id) && t.id === P.queue[P.idx]) toast('Reading this hadith…'); try { await hdNarrate(t); } catch (e) { console.warn('hadith voice', e); toast('Couldn’t load the narrator voice. Check your connection and try again.'); return null; } }
   if (t.ext) {
     if (t.path) return t.path;
     if (t.local) { const b = await db.get('audio', t.id); if (b) { if (!P.objUrls.has(t.id)) P.objUrls.set(t.id, URL.createObjectURL(b)); return P.objUrls.get(t.id); } }
@@ -2079,6 +2090,7 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   savePlayer();
   if ($('#now').classList.contains('open')) renderPanel();
   if (S.route === 'feysal') render();
+  if (t.kind === 'hadith') { hdAhead(); hdMark(); }
   return true;
 }
 async function playList(ids, start = 0, { shuffle = false, context = '', ctxRoute = '', mode = null, seed = null } = {}) {
@@ -2188,7 +2200,7 @@ function paintNow(t) {
   const ctx = playCtx(t); for (const c of ['music', 'book', 'talk', 'quran']) document.body.classList.toggle('ctx-' + c, ctx === c);
   { const sp = $('#p-speed'); if (sp) sp.textContent = (P.speed || 1) + '×'; }
   { const tl = $('#tab-lyrics'); if (tl) tl.lastChild.textContent = isBook(t) ? 'Chapters' : 'Lyrics'; }
-  $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
+  $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
   $('#now-from').textContent = P.mode === 'flow' ? 'Fof Flow' : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
   document.title = `${t.title} · ${t.artist}`;
@@ -2287,7 +2299,7 @@ function onTime() {
   if (isBook(current()) && Math.floor(c * 4) % 4 === 0) bookTime(current(), c);
   if (!el.paused && Date.now() - lastSpotSave > 5000) { lastSpotSave = Date.now(); P.activeAt = Date.now(); savePlayer(true); } // the spot survives the app being closed
   if (!el.paused && S.user && Date.now() - (P.pushedAt || 0) > 90000) queueStatePush(); // other devices see roughly where you are
-  paintTime(); qTick(c);
+  paintTime(); qTick(c); hdTick(c);
   const t = current();
   if (P.listen && !el.paused) { const now = performance.now(); if (P.tick) P.listen.s += Math.min((now - P.tick) / 1000, 1.5); P.tick = now; }
   if (t && !t.ext && !P.counted && d && c > Math.min(30, d * .5)) { P.counted = true; t.plays = (t.plays || 0) + 1; t.lastPlayed = Date.now(); saveTrack(t); addHistory(t.id); }
@@ -3127,6 +3139,15 @@ document.addEventListener('click', async e => {
       case 'eq': return eqSheet();
       case 'eq-preset': return setEQ(id);
       case 'q-play': { const [n, v] = id.split(':').map(Number); const cur = current(); if (cur?.kind === 'ayah' && cur.surah === n && cur.n === v) return toggle(); return qPlay(n, v); }
+      case 'hd-play': { const [k, b, n] = id.split(':'); return hdPlay(k, +b, +n); }
+      case 'hd-open': { const [k, b, n] = id.split(':'); HD.scrollTo = +n; return go(`hadith/${k}/${b}`); }
+      case 'hd-resume': return hdResume();
+      case 'hd-show': S.settings.hdShow = id; saveSettings(); return render();
+      case 'hd-voice': return hdVoiceSheet();
+      case 'hd-set-voice': S.settings.hdVoice = id; saveSettings(); toast(id === 'british' ? 'Deep British voice' : 'Deep American voice'); return render();
+      case 'hd-save': { const [k, b, n] = id.split(':'); return hdSave(k, +b, +n); }
+      case 'hd-copy': { const [k, b, n] = id.split(':'); try { await navigator.clipboard.writeText(hdText(k, +b, +n)); toast('Copied'); } catch { toast('Couldn’t copy'); } return; }
+      case 'hd-share': { const [k, b, n] = id.split(':'); return navigator.share?.({ text: hdText(k, +b, +n) }).catch(() => {}); }
       case 'q-resume': return qResume();
       case 'q-set-reciter': return qSetReciter(id);
       case 'q-sample': e.stopPropagation(); return qSample(id);
@@ -4269,7 +4290,7 @@ VIEWS.quran = () => {
     body = saved.length ? `<div class="settings-group q-list">${saved.map(x => { const s = list?.[x.s - 1]; const a = QR.text.get(x.s)?.[x.v - 1]; if (!a) qText(x.s);
       return `<a class="q-saved" href="#/quran/${x.s}.${x.v}"><div class="q-saved-ref">${esc(s?.englishName || 'Surah ' + x.s)} · ${x.v}</div>${a ? `<div class="q-saved-ar" dir="rtl" lang="ar">${esc(a.ar)}</div><div class="q-saved-en">${esc(a.en)}</div>` : ''}</a>`; }).join('')}</div>` : `<div class="empty-state small"><h2>No saved verses yet</h2><p>Press and hold any verse to save it here.</p></div>`;
   }
-  return `<div class="page-head"><h1>Quran</h1></div>
+  return `<div class="page-head"><h1>Quran</h1></div>${hdTop('quran')}
     ${sname ? `<div class="q-continue" data-action="q-resume"><div><div class="q-c-eyebrow">Continue · ${esc(recById(spot.reciter || reciterId())?.name || r.name)}</div><div class="q-c-t">${esc(sname.englishName)}</div><div class="q-c-s">Verse ${spot.ayah} of ${sname.numberOfAyahs}</div><div class="q-c-bar"><i style="width:${Math.max(2, spot.ayah / sname.numberOfAyahs * 100)}%"></i></div></div><span class="q-c-play">${icon('play')}</span></div>` : ''}
     ${d?.ar ? `<a class="q-daily" href="#/quran/${d.s}.${d.v}"><div class="q-daily-ref">Verse of the day · ${esc(d.name)} ${d.v}</div><div class="q-daily-ar" dir="rtl" lang="ar">${esc(d.ar)}</div><div class="q-daily-en">${esc(d.en)}</div></a>` : ''}
     <div class="settings-group q-group"><a class="set-row" href="#/reciters"><span>Reciter</span><span class="set-val">${esc(r.name)}${icon('back', 'chev')}</span></a>
@@ -4401,6 +4422,195 @@ function qMark() {
 $('#main').addEventListener('touchmove', () => { QR.userScroll = Date.now(); }, { passive: true });
 $('#main').addEventListener('wheel', () => { QR.userScroll = Date.now(); }, { passive: true });
 function qResume() { const sp = S.quranSpot; if (!sp) return go('quran'); if (sp.reciter && sp.reciter !== reciterId()) { S.settings.reciter = sp.reciter; saveSettings(); } qPlay(sp.surah, sp.ayah); }
+
+/* =====================================================================
+   Hadith: the collections in Arabic and English, read aloud by your narrator
+   ===================================================================== */
+const HD = { books: new Map(), marks: new Map(), daily: null, q: '', busy: null, wait: new Map() };
+const hdShow = () => S.settings.hdShow || 'both';
+const hdVoice = () => S.settings.hdVoice || 'american';
+function hdBook(k, b) { const key = k + '/' + b; if (!HD.books.has(key)) qLoad('hd' + key, async () => HD.books.set(key, await hadith.book(k, b))); return HD.books.get(key); }
+async function hdBookNow(k, b) { const key = k + '/' + b; if (!HD.books.has(key)) HD.books.set(key, await hadith.book(k, b)); return HD.books.get(key); }
+const hdBookOf = (k, n) => hadith.coll(k)?.books.find(([b]) => { const l = HD.books.get(k + '/' + b); return l?.some(h => h.n === n); })?.[0];
+const hdRef = (k, n) => hadith.FORTY.has(k) ? `${hadith.coll(k)?.name || ''} · No. ${n}` : `${hadith.coll(k)?.name || ''} ${n}`;
+const hdSentences = t => t.match(/[^.!?]+(?:[.!?]+["”’']?|$)\s*/g)?.map(x => x.trim()).filter(Boolean) || [t];
+const hdTop = on => `<div class="seg hd-switch" role="tablist"><a role="tab" class="${on === 'quran' ? 'on' : ''}" href="#/quran">Quran</a><a role="tab" class="${on === 'hadith' ? 'on' : ''}" href="#/hadith">Hadith</a></div>`;
+const hdTile = c => { const [bg, fg] = hadith.tint(c.k); return `<a class="hd-tile" href="#/hadith/${c.k}" style="background:${bg};color:${fg}"><span class="hd-tile-ar" dir="rtl" lang="ar">${esc(c.ar)}</span><span class="hd-tile-t">${esc(c.name)}</span><span class="hd-tile-s">${c.count.toLocaleString()} hadith</span></a>`; };
+
+VIEWS.hadith = () => {
+  const [k, b] = String(S.param || '').split('/');
+  if (k === 'saved') return hdSaved();
+  if (k === 'topic') return hdTopic(b);
+  if (k && b) return hdReader(k, +b);
+  if (k) return hdColl(k);
+  if (!HD.daily) { HD.daily = hadith.daily(); hdBookNow(HD.daily.k, 1).then(() => { if (S.route === 'hadith' && !S.param) render(); }).catch(() => {}); }
+  const d = HD.daily, dh = HD.books.get(d.k + '/1')?.find(h => h.n === d.n);
+  const sp = S.hadithSpot, spc = sp && hadith.coll(sp.k);
+  const big = hadith.COLLECTIONS.filter(c => !hadith.FORTY.has(c.k)), forty = hadith.COLLECTIONS.filter(c => hadith.FORTY.has(c.k));
+  const saved = (S.hadithSaved || []).length;
+  return `<div class="page-head"><h1>Hadith</h1></div>${hdTop('hadith')}
+    ${spc ? `<div class="q-continue hd-continue" data-action="hd-resume"><div><div class="q-c-eyebrow">Continue</div><div class="q-c-t">${esc(hdRef(sp.k, sp.n))}</div><div class="q-c-s">${esc(spc.books.length === 1 ? spc.by : spc.books.find(x => x[0] === sp.b)?.[1] || '')}</div></div><span class="q-c-play">${icon('play')}</span></div>` : ''}
+    ${dh ? `<div class="hd-daily"><a href="#/hadith/${d.k}/1" data-action="hd-open" data-id="${d.k}:1:${d.n}"><div class="q-daily-ref">Hadith of the day · ${esc(hdRef(d.k, d.n))}</div><div class="hd-daily-en">${esc(hdLead(dh.en))}</div></a><button class="btn primary small" data-action="hd-play" data-id="${d.k}:1:${d.n}">${icon('play')}Listen</button></div>` : ''}
+    <section class="section"><div class="section-head"><h2>Topics</h2></div><div class="chips hd-topics">${hadith.TOPICS.map(([id, l]) => `<a class="chip" href="#/hadith/topic/${id}">${esc(l)}</a>`).join('')}</div></section>
+    <section class="section"><div class="section-head"><h2>Forty Hadith</h2></div><div class="hd-grid">${forty.map(hdTile).join('')}</div></section>
+    <section class="section"><div class="section-head"><h2>The Collections</h2></div><div class="hd-grid">${big.map(hdTile).join('')}</div></section>
+    <div class="settings-group q-group"><a class="set-row" href="#/hadith/saved"><span>Saved</span><span class="set-val">${saved || ''}${icon('back', 'chev')}</span></a>
+      <button class="set-row" data-action="hd-voice"><span>Narrator</span><span class="set-val">${hdVoice() === 'british' ? 'Deep British' : 'Deep American'}${icon('back', 'chev')}</span></button></div>
+    <p class="muted fy-note">Arabic and English from the open hadith collections. Read aloud on this device in your narrator’s voice; once a hadith is read it stays saved here.</p>`;
+};
+/** The words the Prophet ﷺ said, without the chain of narrators, for previews. */
+function hdLead(en) {
+  const m = en.match(/\b(?:say(?:s|ing)?|said)[,:]?\s*["“]?(.{20,})/i);
+  const t = (m ? m[1] : en).replace(/["“”]+/g, '').trim();
+  return t.length > 220 ? t.slice(0, 210).replace(/\s+\S*$/, '') + '…' : t;
+}
+function hdColl(k) {
+  const c = hadith.coll(k); if (!c) { setTimeout(() => go('hadith'), 0); return ''; }
+  if (c.books.length === 1) return hdReader(k, c.books[0][0]);
+  const q = HD.q.trim().toLowerCase(), rows = c.books.filter(([, n]) => !q || n.toLowerCase().includes(q));
+  const [bg, fg] = hadith.tint(k);
+  return `${back()}<div class="hd-head"><div class="hd-cover" style="background:${bg};color:${fg}"><span dir="rtl" lang="ar">${esc(c.ar)}</span></div><div><h1>${esc(c.name)}</h1><div class="muted">${esc(c.by)} · ${c.books.length} books · ${c.count.toLocaleString()} hadith</div></div></div>
+    <label class="search-box q-search">${icon('search')}<input id="hd-find" class="input" type="search" placeholder="Find a book" value="${esc(HD.q)}" autocomplete="off" enterkeyhint="search"></label>
+    ${rows.length ? `<div class="settings-group q-list">${rows.map(([b, n, cnt], i) => `<a class="q-row" href="#/hadith/${k}/${b}"><span class="q-n">${b || i + 1}</span><span class="q-main"><b>${esc(n)}</b><em>${cnt} hadith</em></span>${icon('back', 'chev')}</a>`).join('')}</div>` : `<p class="muted pod-none">No book matches “${esc(HD.q)}”.</p>`}`;
+}
+function hdTopic(id) {
+  const t = hadith.TOPICS.find(x => x[0] === id); if (!t) { setTimeout(() => go('hadith'), 0); return ''; }
+  const list = hadith.topicBooks(id), by = new Map(); for (const x of list) { if (!by.has(x.k)) by.set(x.k, []); by.get(x.k).push(x); }
+  return `${back()}<div class="page-head"><h1>${esc(t[1])}</h1></div><p class="muted hd-sub">${list.length} books · ${hadith.topicCount(id).toLocaleString()} hadith across ${by.size} collections</p>
+    ${[...by].map(([k, xs]) => `<div class="q-label">${esc(hadith.coll(k).name)}</div><div class="settings-group q-list">${xs.map(x => `<a class="q-row" href="#/hadith/${k}/${x.b}"><span class="hd-dot" style="background:${hadith.tint(k)[0]}"></span><span class="q-main"><b>${esc(x.name)}</b><em>${x.n} hadith</em></span>${icon('back', 'chev')}</a>`).join('')}</div>`).join('')}`;
+}
+function hdCard(k, b, h, on, saved) {
+  const show = hdShow();
+  const en = show === 'ar' ? '' : `<div class="hd-en">${hdSentences(h.en).map((s, i) => `<span data-s="${i}">${esc(s)}</span>`).join(' ')}</div>`;
+  return `<article class="hd-card${on ? ' on' : ''}" data-n="${h.n}" data-action="hd-play" data-id="${k}:${b}:${h.n}">
+    <div class="hd-ref"><span>${esc(hdRef(k, h.n))}</span>${h.g ? `<span class="hd-grade${/sahih/i.test(h.g) ? ' ok' : /hasan/i.test(h.g) ? ' mid' : ''}">${esc(h.g)}</span>` : ''}${saved ? `<span class="q-v-saved">${icon('heart')}</span>` : ''}</div>
+    ${show !== 'en' && h.ar ? `<div class="hd-ar" dir="rtl" lang="ar">${esc(h.ar)}</div>` : ''}${en}</article>`;
+}
+function hdReader(k, b) {
+  const c = hadith.coll(k), bk = c?.books.find(x => x[0] === b); if (!c || !bk) { setTimeout(() => go('hadith'), 0); return ''; }
+  const list = hdBook(k, b), cur = current(), on = cur?.kind === 'hadith' && cur.coll === k ? cur.n : 0;
+  const saved = new Set((S.hadithSaved || []).filter(x => x.k === k).map(x => x.n));
+  const one = c.books.length === 1;
+  const head = `<div class="hd-head"><div class="hd-cover" style="background:${hadith.tint(k)[0]};color:${hadith.tint(k)[1]}"><span dir="rtl" lang="ar">${esc(c.ar)}</span></div><div><div class="muted hd-eb">${one ? esc(c.by) : esc(c.name)}</div><h1>${esc(one ? c.name : bk[1])}</h1><div class="muted">${bk[2]} hadith${hadith.SAHIH.has(k) ? ' · Sahih' : ''}</div>
+    <div class="pod-head-actions"><button class="btn primary" data-action="hd-play" data-id="${k}:${b}:${list?.[0]?.n || 0}">${icon('play')}Play</button></div></div></div>
+    <div class="seg q-view hd-view">${[['both', 'Arabic + English'], ['en', 'English'], ['ar', 'Arabic']].map(([v, l]) => `<button class="${hdShow() === v ? 'on' : ''}" data-action="hd-show" data-id="${v}">${l}</button>`).join('')}</div>`;
+  if (!list) return `${back()}${head}<div class="pod-loading">Loading…</div>`;
+  return `${back()}${head}<div class="hd-list">${list.map(h => hdCard(k, b, h, h.n === on, saved.has(h.n))).join('')}</div>`;
+}
+function hdSaved() {
+  const xs = (S.hadithSaved || []).slice().sort((a, b) => b.at - a.at);
+  return `${back()}<div class="page-head"><h1>Saved</h1></div>${xs.length ? `<div class="hd-list">${xs.map(x => { const h = hdBook(x.k, x.b)?.find(y => y.n === x.n);
+    return h ? hdCard(x.k, x.b, h, current()?.id === `hd:${x.k}:${x.n}`, true) : `<div class="hd-card"><div class="hd-ref">${esc(hdRef(x.k, x.n))}</div><div class="pod-loading">Loading…</div></div>`; }).join('')}</div>`
+    : `<div class="empty-state small"><h2>No saved hadith yet</h2><p>Press and hold any hadith to save it here.</p></div>`}`;
+}
+
+/** Each hadith is one track: read aloud once on this device, then kept with your music. */
+function hdTrack(k, b, h) {
+  const id = `hd:${k}:${h.n}`, c = hadith.coll(k);
+  const prev = S.ext.get(id);
+  const t = { ...(prev || {}), id, ext: true, kind: 'hadith', coll: k, book: b, n: h.n, title: hdRef(k, h.n), artist: c.name, album: c.books.find(x => x[0] === b)?.[1] || c.name, category: 'Hadith', art: hadith.cover(k), en: h.en };
+  S.ext.set(id, t); return t;
+}
+async function hdPlay(k, b, n) {
+  const list = await hdBookNow(k, b).catch(() => null); if (!list) return toast('Couldn’t load this book. Check your connection.');
+  const i = Math.max(0, list.findIndex(h => h.n === n));
+  const cur = current(); if (cur?.id === `hd:${k}:${list[i].n}`) return toggle();
+  const ids = list.slice(i, i + 60).map(h => hdTrack(k, b, h).id);
+  const c = hadith.coll(k);
+  await playList(ids, 0, { context: c.books.length === 1 ? c.name : c.books.find(x => x[0] === b)?.[1] || c.name, ctxRoute: `hadith/${k}/${b}`, mode: 'hadith' });
+}
+/** Reads the hadith aloud in the narrator voice and stores the recording, with when each sentence starts. */
+function hdNarrate(t) {
+  if (t.local) return Promise.resolve(true);
+  if (HD.wait.has(t.id)) return HD.wait.get(t.id);
+  const p = (HD.busy || Promise.resolve()).catch(() => {}).then(async () => {
+    const have = await db.get('audio', t.id).catch(() => null);
+    if (have) { t.local = true; HD.marks.set(t.id, await kv.get('hdm-' + t.id, null)); return true; }
+    if (!narrator.ready()) { toast('Getting the narrator voice ready…'); await narrator.load(); }
+    const sents = hdSentences(t.en), voice = hdVoice();
+    const groups = []; for (let i = 0; i < sents.length;) { const g = [i]; let len = sents[i].length; while (i + 1 < sents.length && len + sents[i + 1].length < 300) { i++; g.push(i); len += sents[i].length; } groups.push(g); i++; }
+    const parts = [], marks = []; let rate = 24000, at = 0;
+    for (const g of groups) {
+      const a = await narrator.speak(sayText(hadith.spoken(g.map(i => sents[i]).join(' '))), voice);
+      rate = a.rate; const dur = a.samples.length / rate, total = g.reduce((x, i) => x + sents[i].length, 0); let acc = 0;
+      for (const i of g) { marks.push(at + acc / total * dur); acc += sents[i].length; }
+      parts.push(a.samples); at += dur;
+      const gap = new Float32Array(Math.round(rate * .32)); parts.push(gap); at += gap.length / rate;
+    }
+    await db.put('audio', t.id, wav(parts, rate)); await kv.set('hdm-' + t.id, marks);
+    HD.marks.set(t.id, marks); t.local = true; t.duration = at;
+    return true;
+  });
+  HD.busy = p; HD.wait.set(t.id, p); p.finally(() => HD.wait.delete(t.id)).catch(() => {});
+  return p;
+}
+function wav(parts, rate) {
+  const n = parts.reduce((a, p) => a + p.length, 0), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  let o = 44; for (const p of parts) for (let i = 0; i < p.length; i++, o += 2) v.setInt16(o, Math.max(-1, Math.min(1, p[i])) * 0x7fff, true);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+/** While one hadith plays, the next two are read ahead so the next starts right away. */
+function hdAhead() { for (let i = 1; i <= 2; i++) { const t = T(P.queue[P.idx + i]); if (t?.kind === 'hadith' && !t.local) hdNarrate(t).catch(() => {}); } }
+async function hdMarksFor(t) { const m = await kv.get('hdm-' + t.id, null); if (m) HD.marks.set(t.id, m); return m; }
+/** Lights up the sentence being read, and remembers where you are. */
+function hdTick(c) {
+  const t = current(); if (t?.kind !== 'hadith') return;
+  const mk = HD.marks.get(t.id); if (mk === undefined) { HD.marks.set(t.id, null); hdMarksFor(t); return; }
+  if (!S.hadithSpot || S.hadithSpot.k !== t.coll || S.hadithSpot.n !== t.n) { S.hadithSpot = { k: t.coll, b: t.book, n: t.n, at: Date.now() }; kv.set('hadithSpot', S.hadithSpot); queueStatePush(); hdMark(); }
+  if (!mk) return;
+  let s = 0; while (s + 1 < mk.length && c >= mk[s + 1] - .05) s++;
+  const card = document.querySelector(`.hd-card.on`); if (!card) return;
+  const el = card.querySelector(`.hd-en [data-s="${s}"]`);
+  if (el && !el.classList.contains('say')) { card.querySelectorAll('.hd-en .say').forEach(x => x.classList.remove('say')); el.classList.add('say'); }
+}
+function hdMark() {
+  const t = current(); if (S.route !== 'hadith') return;
+  $$('.hd-card.on').forEach(x => { x.classList.remove('on'); x.querySelectorAll('.say').forEach(y => y.classList.remove('say')); });
+  if (t?.kind !== 'hadith') return;
+  const card = document.querySelector(`.hd-card[data-id$=":${t.n}"][data-id^="${t.coll}:"]`); if (!card) return;
+  card.classList.add('on');
+  if (!QR.userScroll || Date.now() - QR.userScroll > 4000) card.scrollIntoView({ block: 'center', behavior: S.settings.reduceMotion ? 'auto' : 'smooth' });
+}
+async function hdResume() { const sp = S.hadithSpot; if (!sp) return go('hadith'); go(`hadith/${sp.k}/${sp.b}`); await hdPlay(sp.k, sp.b, sp.n); }
+function hdSheet(k, b, n) {
+  const h = HD.books.get(k + '/' + b)?.find(x => x.n === n); if (!h) return;
+  const saved = (S.hadithSaved || []).some(x => x.k === k && x.n === n);
+  sheet(`<div class="q-vs"><div class="q-vs-ref">${esc(hdRef(k, n))}${h.g ? ' · ' + esc(h.g) : ''}</div>${h.ar ? `<div class="q-vs-ar hd-vs-ar" dir="rtl" lang="ar">${esc(h.ar)}</div>` : ''}<div class="q-vs-en">${esc(h.en)}</div>
+    <div class="settings-group q-vs-acts">
+      <button class="set-row" data-action="hd-play" data-id="${k}:${b}:${n}" data-close><span>Play from here</span>${icon('play')}</button>
+      <button class="set-row" data-action="hd-save" data-id="${k}:${b}:${n}" data-close><span>${saved ? 'Remove from Saved' : 'Save hadith'}</span>${icon('heart')}</button>
+      <button class="set-row" data-action="hd-copy" data-id="${k}:${b}:${n}" data-close><span>Copy</span>${icon('copy')}</button>
+      ${navigator.share ? `<button class="set-row" data-action="hd-share" data-id="${k}:${b}:${n}" data-close><span>Share</span>${icon('share')}</button>` : ''}
+    </div></div>`);
+}
+const hdText = (k, b, n) => { const h = HD.books.get(k + '/' + b)?.find(x => x.n === n); return h ? `${h.ar ? h.ar + '\n\n' : ''}${h.en}\n\n— ${hdRef(k, n)}${h.g ? ' (' + h.g + ')' : ''}` : ''; };
+function hdSave(k, b, n) {
+  S.hadithSaved = S.hadithSaved || [];
+  const i = S.hadithSaved.findIndex(x => x.k === k && x.n === n);
+  if (i >= 0) { S.hadithSaved.splice(i, 1); toast('Removed from Saved'); } else { S.hadithSaved.push({ k, b, n, at: Date.now() }); toast('Saved'); haptic(); }
+  kv.set('hadithSaved', S.hadithSaved); queueStatePush(); render();
+}
+function hdVoiceSheet() {
+  sheet(`<div class="q-vs"><div class="q-vs-ref">Narrator for hadith</div><div class="settings-group q-vs-acts">${[['american', 'Deep American'], ['british', 'Deep British']].map(([v, l]) => `<button class="set-row" data-action="hd-set-voice" data-id="${v}" data-close><span>${l}</span>${hdVoice() === v ? icon('check') : ''}</button>`).join('')}</div>
+    <p class="muted fy-note">Hadith you’ve already listened to keep the voice they were read in.</p></div>`);
+}
+function bindHadith() {
+  const f = $('#hd-find'); if (f && !f._b) { f._b = true; f.addEventListener('input', () => { HD.q = f.value; const pos = f.selectionStart; render(); const g = $('#hd-find'); g?.focus(); try { g.setSelectionRange(pos, pos); } catch {} }); }
+  const box = $('.hd-list'); if (box && !box._b) {
+    box._b = true; let tm, held = false;
+    const open = c => { const [k, b, n] = c.dataset.id.split(':'); hdSheet(k, +b, +n); };
+    const start = e => { const c = e.target.closest('.hd-card'); if (!c) return; held = false; tm = setTimeout(() => { held = true; haptic(); open(c); }, 480); };
+    const cancel = () => clearTimeout(tm);
+    box.addEventListener('touchstart', start, { passive: true }); box.addEventListener('touchend', cancel); box.addEventListener('touchmove', cancel, { passive: true });
+    box.addEventListener('contextmenu', e => { const c = e.target.closest('.hd-card'); if (!c) return; e.preventDefault(); open(c); });
+    box.addEventListener('click', e => { if (held) { e.stopPropagation(); e.preventDefault(); held = false; } }, true);
+  }
+  if (HD.scrollTo) { const el = document.querySelector(`.hd-card[data-n="${HD.scrollTo}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); HD.scrollTo = 0; } }
+  else hdMark();
+}
 
 /* ---------- verse actions (press and hold) ---------- */
 function qVerseSheet(n, v) {
