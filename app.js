@@ -534,10 +534,10 @@ function route(ev) {
   const i = h.indexOf('/');
   S.route = i < 0 ? h : h.slice(0, i);
   S.param = i < 0 ? '' : h.slice(i + 1);
-  const libRoutes = ['books', 'book', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import', 'dz-artist', 'dz-album'];
+  const libRoutes = ['songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import', 'dz-artist', 'dz-album'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
-    a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && ['feysal', 'reciters'].includes(S.route)));
+    a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && ['feysal', 'reciters'].includes(S.route)) || (r === 'books' && S.route === 'book'));
   });
   $$('#sidebar-playlists .nav-link').forEach(a => a.classList.toggle('active', (S.route === 'playlist' || S.route === 'smart') && a.dataset.pl === S.param));
   render();
@@ -1889,7 +1889,7 @@ function renderFolderBanner() {
 /* =====================================================================
    Settings
    ===================================================================== */
-const SETTING_TABS = [['appearance', 'Appearance'], ['playback', 'Playback'], ['library', 'Library'], ['account', 'Account & Sync'], ['privacy', 'Privacy'], ['about', 'About']];
+const SETTING_TABS = [['appearance', 'Appearance'], ['playback', 'Playback'], ['library', 'Library'], ['account', 'Account'], ['privacy', 'Privacy'], ['about', 'About']];
 const sw = (key, label, sub) => `<div class="set-row"><div class="lbl"><b>${label}</b><span>${sub}</span></div><button class="switch ${S.settings[key] ? 'on' : ''}" role="switch" aria-checked="${!!S.settings[key]}" data-action="toggle-setting" data-key="${key}" aria-label="${label}"></button></div>`;
 const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${S.settings[key] === v ? 'on' : ''}" data-action="set" data-key="${key}" data-val="${v}">${l}</button>`).join('')}</div>`;
 VIEWS.settings = () => {
