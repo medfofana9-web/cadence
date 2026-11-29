@@ -296,6 +296,7 @@ async function boot() {
   // YouTube recitations are off (ads); Imam Feysal comes back once his recitations are downloaded audio
   S.pod = await kv.get('pod', { subs: [], prog: {}, saved: {} });
   S.quranSpot = await kv.get('quranSpot', null);
+  S.recentHits = await kv.get('recentHits', []);
   S.quranSaved = await kv.get('quranSaved', []);
   CHECK.lists = await kv.get('playlistChecks', []);
   S.skipLog = await kv.get('skipLog', {}); S.bookQueue = await kv.get('bookQueue', []); S.bookmarks = await kv.get('bookmarks', []); S.want = await kv.get('want', []); S.wantNew = await kv.get('wantNew', 0);
@@ -1047,7 +1048,7 @@ function homeFiltered(f) {
   }
   if (f === 'podcasts') {
     const up = upNext().filter(e => !S.pod.prog[e.id]);
-    return contRow(continueItems('podcasts')) + (up.length ? shelf('New Episodes', up.map(upCard).join(''), { more: 'podcasts' }) : '')
+    return contRow(continueItems('podcasts')) + (up.length ? `<section class="section"><div class="section-head"><h2>New Episodes</h2><a class="see-all" href="#/podcasts">See all</a></div><div class="up-list">${up.slice(0, 5).map(upRow).join('')}</div></section>` : '')
       + (S.pod.subs.length ? `<section class="section"><div class="section-head"><h2>Your Shows</h2><a class="see-all" href="#/podcasts">See all</a></div><div class="pod-shows">${S.pod.subs.map(showTile).join('')}</div></section>`
       : `<div class="empty-state small"><h2>No shows yet</h2><p>Follow a podcast and new episodes show up here.</p><a class="btn primary" href="#/podcasts">Find podcasts</a></div>`);
   }
@@ -1145,14 +1146,39 @@ function refreshDiscover() {
   }, 400);
 }
 
+/* Recent: what you actually opened or played from Search, newest first */
+const SR_KIND = { artist: 'Artist', album: 'Album', playlist: 'Playlist', mix: 'Genre', book: 'Audiobook', quran: 'Quran', show: 'Podcast', smart: 'Playlist' };
+function noteRecent(hit) {
+  const key = hit.id || hit.href;
+  S.recentHits = [hit, ...(S.recentHits || []).filter(h => (h.id || h.href) !== key)].slice(0, 8); kv.set('recentHits', S.recentHits);
+}
+function recentHtml() {
+  const rows = (S.recentHits || []).map(h => {
+    if (h.id) { const t = T(h.id); if (!t) return ''; return `<div class="sr-row" data-play-list="${listKey([t.id], 'Search')}" data-i="0" role="button" tabindex="0"><img src="${artOf(t)}" alt=""><span><b class="ellipsis">${esc(t.title)}</b><em class="ellipsis">Song · ${esc(t.artist || '')}</em></span></div>`; }
+    const k = h.href.split('/')[0];
+    return `<a class="sr-row" href="#/${esc(h.href)}">${h.img ? `<img class="${k === 'artist' ? 'round' : ''}" src="${esc(h.img)}" alt="">` : `<span class="sr-ph">${icon(k === 'quran' ? 'quran' : k === 'book' ? 'book' : k === 'show' ? 'podcast' : 'note')}</span>`}<span><b class="ellipsis">${esc(h.title)}</b><em class="ellipsis">${esc(SR_KIND[k] || '')}</em></span></a>`;
+  }).join('');
+  if (rows) return `<section class="section"><div class="section-head"><h2>Recent</h2><a class="see-all" data-action="clear-searches">Clear</a></div><div class="sr-recent">${rows}</div></section>`;
+  return S.searches.length ? `<section class="section"><div class="section-head"><h2>Recent searches</h2><a class="see-all" data-action="clear-searches">Clear</a></div><div class="chips">${S.searches.map(s => `<button class="chip" data-search="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>` : '';
+}
+document.addEventListener('click', e => {
+  if (S.route !== 'search' || !S.param || !e.target.closest('#view')) return;
+  const pl = e.target.closest('[data-play-list]');
+  if (pl) { const ids = S.lists[pl.dataset.playList]; const id = ids?.[+(pl.dataset.i || 0)]; if (id && S.tracks.has(id)) noteRecent({ id }); return; }
+  const a = e.target.closest('[data-href],a[href^="#/"]'); if (!a) return;
+  const href = (a.dataset.href || a.getAttribute('href').slice(2)); if (!SR_KIND[href.split('/')[0]]) return;
+  const title = (a.querySelector('h2,b,.t,.title,span')?.textContent || a.textContent).trim().slice(0, 60);
+  noteRecent({ href, title, img: a.querySelector('img')?.src || '' });
+}, true);
 VIEWS.search = () => {
   const q = S.param;
   const input = `<div class="search-box"><svg><use href="#i-search"/></svg><input id="search-input" class="input" aria-label="Search music" placeholder="Songs, artists, albums" value="${esc(q)}" autocomplete="off" spellcheck="false" enterkeyhint="search">${q ? '<button class="icon-btn small clear-q" data-action="clear-q" aria-label="Clear"><svg><use href="#i-x"/></svg></button>' : ''}</div>`;
   if (!q) {
     const gs = [...groups('mix')].sort((a, b) => b[1].length - a[1].length);
     return `<div class="page-head"><h1>Search</h1></div>${input}
-      ${S.searches.length ? `<section class="section"><div class="section-head"><h2>Recent searches</h2><a class="see-all" data-action="clear-searches">Clear</a></div><div class="chips">${S.searches.map(s => `<button class="chip" data-search="${esc(s)}">${esc(s)}</button>`).join('')}</div></section>` : ''}
-      ${gs.length ? `<section class="section"><div class="section-head"><h2>Browse your library</h2></div><div class="genre-grid">${gs.map(([k, ts]) => { const c = colorsOf(ts); return `<div class="genre" data-href="mix/${esc(k)}" style="${ambient(c)}"><span>${esc(k)}</span><small>${count(mixTracks(k).length)}</small><img loading="lazy" src="${artOf(ts.find(t => S.thumbs.has(t.id)) || ts[0])}" alt=""></div>`; }).join('')}</div></section>` : ''}`;
+      ${recentHtml()}
+      <section class="section"><div class="section-head"><h2>Jump to</h2></div><div class="chips sr-jump">${[['books', 'Audiobooks'], ['podcasts', 'Podcasts'], ['quran', 'Quran'], ['liked', 'Liked Songs'], ['library', 'Playlists']].map(([r, l]) => `<a class="chip" href="#/${r}">${l}</a>`).join('')}</div></section>
+      ${gs.length ? `<section class="section"><div class="section-head"><h2>Your genres</h2></div><div class="genre-grid">${gs.map(([k, ts]) => { const c = colorsOf(ts); return `<div class="genre" data-href="mix/${esc(k)}" style="${ambient(c)}"><span>${esc(k)}</span><small>${count(mixTracks(k).length)}</small><img loading="lazy" src="${artOf(ts.find(t => S.thumbs.has(t.id)) || ts[0])}" alt=""></div>`; }).join('')}</div></section>` : ''}`;
   }
   const filter = S.searchView || 'all';
   const tabs = `<div class="chips" aria-label="Search filters">${[['all', 'All'], ['library', 'In Library'], ['discover', 'Discover']].map(([key, label]) => `<button class="chip ${key === filter ? 'on' : ''}" aria-pressed="${key === filter}" data-action="search-view" data-view="${key}">${label}</button>`).join('')}</div>`;
@@ -3138,7 +3164,7 @@ document.addEventListener('click', async e => {
       case 'toggle-setting': S.settings[a.dataset.key] = !S.settings[a.dataset.key]; a.classList.toggle('on', S.settings[a.dataset.key]); S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); await saveSettings(); if (['hideExplicit'].includes(a.dataset.key)) { S.ver++; S.indexDirty = true; render(); } if (a.dataset.key === 'askUnsure') { renderBadge(); render(); } return;
       case 'set': S.settings[a.dataset.key] = a.dataset.val; S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); await saveSettings(); return render();
       case 'back': return history.length > 1 ? history.back() : go('home');
-      case 'clear-searches': S.searches = []; kv.set('searches', []); return render();
+      case 'clear-searches': S.searches = []; S.recentHits = []; kv.set('searches', []); kv.set('recentHits', []); return render();
       case 'search-view': S.searchView = a.dataset.view; render(); $('[data-action="search-view"][aria-pressed="true"]')?.focus(); return;
       case 'discover-retry': refreshDiscover(); return;
       case 'clear-q': go('search'); return;
@@ -3348,6 +3374,15 @@ function upNext() {
   const inProg = Object.entries(S.pod.prog).filter(([id, p]) => !p.done && p.t > 5 && S.ext.has(id)).sort((a, b) => b[1].at - a[1].at).map(([id]) => S.ext.get(id));
   const fresh = S.pod.subs.map(s => (PC.eps.get(s.id) || [])[0]).filter(e => e && !S.pod.prog[e.id]);
   const seen = new Set(); return [...inProg, ...fresh].filter(e => !seen.has(e.id) && seen.add(e.id)).slice(0, 12);
+}
+/** Up Next as a list: show, episode, progress and a play button you can hit without opening anything */
+function upRow(ep) {
+  PC.ep = PC.ep || new Map(); PC.ep.set(ep.id, ep);
+  const pr = S.pod.prog[ep.id], d = ep.duration || pr?.d || 0, pct = pr && d ? Math.min(100, pr.t / d * 100) : 0, on = current()?.id === ep.id && !engine.el.paused;
+  return `<div class="up-row${current()?.id === ep.id ? ' playing' : ''}" data-action="pod-play" data-id="${esc(ep.id)}" role="button" tabindex="0"><img loading="lazy" src="${esc(ep.art)}" alt="">
+    <div class="up-main"><div class="up-show ellipsis">${esc(ep.artist || '')}</div><div class="up-t">${esc(ep.title)}</div>
+      <div class="up-foot"><span class="pod-bar"><i style="width:${pct}%"></i></span><span>${pr ? esc(timeLeft(ep)) : 'New · ' + esc(timeLeft(ep))}</span></div></div>
+    <span class="up-play">${icon(on ? 'pause' : 'play')}</span></div>`;
 }
 function upCard(ep) {
   PC.ep = PC.ep || new Map(); PC.ep.set(ep.id, ep);
@@ -3917,7 +3952,7 @@ VIEWS.podcasts = () => {
   return `<div class="page-head"><h1>Podcasts</h1></div>
     <div class="pod-search"><label class="search-box">${icon('search')}<input id="pod-q" class="input" type="search" placeholder="Shows, episodes, topics" autocomplete="off" value="${esc(PC.q)}" enterkeyhint="search"></label><div class="pod-suggest" id="pod-suggest"></div></div>
     <div id="pod-results">${PC.results ? podResults() : ''}</div>
-    ${up.length ? `<section class="section"><div class="section-head"><h2>Up Next</h2></div><div class="shelf pod-up-shelf">${up.map(upCard).join('')}</div></section>` : ''}
+    ${up.length ? `<section class="section"><div class="section-head"><h2>Up Next</h2></div><div class="up-list">${up.slice(0, 6).map(upRow).join('')}</div></section>` : ''}
     <section class="section"><div class="section-head"><h2>Browse Topics</h2></div><div class="pod-topics">${topicTiles}</div></section>
     ${latest.length ? `<section class="section"><div class="section-head"><h2>New Episodes</h2></div><div class="pod-eps">${latest.map(e => epRow(e)).join('')}</div></section>` : ''}
     ${S.pod.subs.length ? `<section class="section"><div class="section-head"><h2>Your Shows</h2></div><div class="pod-shows">${S.pod.subs.map(showTile).join('')}</div></section>` : ''}
@@ -4736,6 +4771,10 @@ function loadNew() {
   }
 }
 const relKind = a => a.type === 'single' ? 'NEW SINGLE' : a.type === 'ep' ? 'NEW EP' : 'NEW ALBUM';
+/** New from your artists: a cover grid, newest first */
+function relTile(a) {
+  return `<a class="rel-tile" href="#/dz-album/${a.id}"><img loading="lazy" src="${esc((a.art || '').replace('/250x250-', '/500x500-'))}" alt=""><b class="ellipsis">${esc(a.title)}</b><em class="ellipsis">${esc(a.artist)} · ${{ single: 'Single', ep: 'EP' }[a.type] || 'Album'} · ${esc(relDate(a.date))}</em></a>`;
+}
 function heroRelease(a) {
   const ts = groups('creditedArtist').get(a.artist) || [], plays = ts.reduce((n, t) => n + (t.plays || 0), 0);
   const big = (a.art || '').replace('/250x250-', '/1000x1000-');
@@ -4757,7 +4796,8 @@ VIEWS.new = () => {
   const upd = updatedPlaylists();
   const loading = !sg && !DC.rel;
   return `<div class="page-head"><h1>Discover</h1></div>${search}
-    ${DC.rel?.length ? `<div class="nw-heroes">${DC.rel.slice(0, 8).map(heroRelease).join('')}</div>` : ''}
+    ${DC.rel?.length ? `<section class="section"><div class="section-head"><h2>New from your artists</h2></div><div class="rel-grid">${DC.rel.slice(0, 8).map(relTile).join('')}</div></section>` : ''}
+    ${(wants().filter(w => !w.arrived)).length ? `<section class="section"><div class="section-head"><h2>Your Want list</h2><a class="see-all" href="#/import/want">See all</a></div><div class="dc-list">${(wants().filter(w => !w.arrived)).slice(0, 4).map(w => `<div class="dc-row${w.preview ? ' am-dz-row' : ''}" ${w.preview ? `data-action="dz-preview" data-url="${esc(w.preview)}"` : ''}><span class="am-dz-art dc-art"><img loading="lazy" src="${esc(w.art)}" alt="">${w.preview ? `<span class="am-dz-btn">${icon('play')}</span>` : ''}</span><span class="dc-main"><b class="ellipsis">${esc(w.title)}</b><em class="ellipsis">${esc(w.artist)}</em></span>${w.preview ? '<span class="rel-pv">Preview</span>' : ''}</div>`).join('')}</div></section>` : ''}
     ${songs.length ? `<section class="section"><div class="section-head"><h2>Best New Songs for You</h2></div><div class="nw-grid">${songs.map(dcRow).join('')}</div></section>` : ''}
     ${upd.length ? `<section class="section"><div class="section-head"><h2>Updated Playlists</h2></div><div class="shelf">${upd.map(collCard).join('')}</div></section>` : ''}
     ${loading ? `<div class="pod-loading">${navigator.onLine ? 'Finding what’s new for you…' : 'Connect to the internet to see what’s new.'}</div>` : ''}
@@ -5342,7 +5382,7 @@ const ACT2 = {
 };
 
 /* for checking things from the console */
-window.__fof = { epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P };
+window.__fof = { epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC };
 
 /* =====================================================================
    Mac app: imports new songs from your folders in the background and
