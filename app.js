@@ -277,7 +277,7 @@ function queueStatePush(now) {
   P.pushedAt = Date.now();
   pushT = setTimeout(() => {
     const { volume, ...settings } = S.settings;
-    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
+    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
   }, now ? 0 : 4000);
 }
 
@@ -297,6 +297,7 @@ async function boot() {
   S.pod = await kv.get('pod', { subs: [], prog: {}, saved: {} });
   S.quranSpot = await kv.get('quranSpot', null);
   S.recentHits = await kv.get('recentHits', []);
+  S.marks = await kv.get('marks', []);
   S.quranSaved = await kv.get('quranSaved', []);
   CHECK.lists = await kv.get('playlistChecks', []);
   S.skipLog = await kv.get('skipLog', {}); S.bookQueue = await kv.get('bookQueue', []); S.bookmarks = await kv.get('bookmarks', []); S.want = await kv.get('want', []); S.wantNew = await kv.get('wantNew', 0);
@@ -447,6 +448,7 @@ function mergeState(d) {
     S.pod = { ...S.pod, subs, prog }; kv.set('pod', S.pod);
   }
   for (const e of d.eps || []) if (!S.ext.has(e.id)) S.ext.set(e.id, e);
+  if (d.marks) { const m = new Map((S.marks || []).map(x => [x.id, x])); for (const x of d.marks) { const o = m.get(x.id); if (!o || (x.at || 0) > (o.at || 0)) m.set(x.id, x); } S.marks = [...m.values()]; kv.set('marks', S.marks); }
   if (d.bookmarks) { const seen = new Set((S.bookmarks || []).map(b => b.id + b.at)); S.bookmarks = [...(S.bookmarks || []), ...d.bookmarks.filter(b => !seen.has(b.id + b.at))].sort((a, b) => b.at - a.at); kv.set('bookmarks', S.bookmarks); }
   if (d.bookQueue) { const m = new Map((S.bookQueue || []).map(b => [b.id, b])); for (const b of d.bookQueue) if (!m.has(b.id) || (b.at || 0) > (m.get(b.id).at || 0)) m.set(b.id, b); S.bookQueue = [...m.values()].sort((a, b) => b.added - a.added); kv.set('bookQueue', S.bookQueue); if (DESK_BOOKS) setTimeout(takeBooks, 2000); if (S.route === 'books') render(); }
   if (d.want) { const m = new Map((S.want || []).map(w => [w.key + (w.arrived ? '+' : ''), w])); for (const w of d.want) { const k = w.key + (w.arrived ? '+' : ''); if (!m.has(k) && !(w.arrived ? false : (S.want || []).some(x => x.key === w.key && x.arrived))) m.set(k, w); } S.want = [...m.values()].sort((a, b) => b.at - a.at); kv.set('want', S.want); }
@@ -696,13 +698,16 @@ function collCard({ href, title, sub, tracks, round = false, img, badge }) {
 }
 function mixCard(m) {
   const href = 'daily/' + m.n, key = listKey(m.tracks.map(t => t.id), `Daily Mix ${m.n}`);
-  const lead = m.tracks.find(t => S.art.has(t.id) && !t.designedCover) || m.tracks[0];
-  const c = lead?.colors || colorsOf(m.tracks);
+  // four covers from four different artists in the mix, so you can see what's inside
+  const seen = new Set(), four = [];
+  for (const t of m.tracks) { const a = (t.artist || '').toLowerCase(); if (seen.has(a) || !S.art.has(t.id) || t.designedCover) continue; seen.add(a); four.push(t); if (four.length === 4) break; }
+  for (const t of m.tracks) { if (four.length >= 4) break; if (!four.includes(t)) four.push(t); }
+  const c = (four[0] || m.tracks[0])?.colors || colorsOf(m.tracks);
+  const art = four.length >= 4 ? `<div class="mix-four">${four.map(t => `<img loading="lazy" decoding="async" src="${artOf(t)}" alt="">`).join('')}</div>` : `<img loading="lazy" decoding="async" src="${artOf(four[0] || m.tracks[0])}" alt="">`;
   return `<div class="card mix" data-href="${href}" style="${ambient(c)}">
-    <div class="cover"><img loading="lazy" decoding="async" src="${artOf(lead)}" alt="">
-      <div class="mix-band"><span>Daily Mix</span><b>${String(m.n).padStart(2, '0')}</b>${m.genre ? `<em>${esc(m.genre)}</em>` : ''}</div>
+    <div class="cover">${art}<div class="mix-strip"><i></i>Daily Mix ${m.n}</div>
       <button class="hover-play" data-play-list="${key}" data-i="0" data-ctx-route="${href}" aria-label="Play"><svg><use href="#i-play"/></svg></button></div>
-    <div class="t ellipsis">${esc(m.sub)}</div><div class="s ellipsis">${count(m.tracks.length)}</div></div>`;
+    <div class="t ellipsis">${esc(m.sub)}</div><div class="s ellipsis">${m.genre ? esc(m.genre) + ' · ' : ''}${count(m.tracks.length)}</div></div>`;
 }
 function tile({ href, title, tracks, img }) {
   const key = listKey(tracks.map(t => t.id), title);
@@ -3725,6 +3730,7 @@ function paintReader() {
   if (RD.mode === 'page') rdPaginate();
   rdFollow(rdSpot(t), true);
   rdControls();
+  rdPaintMarks();
 }
 function rdPaginate() {
   const body = $('#rd-body'), flow = body.querySelector('.rd-flow'); if (!flow) return;
@@ -3796,9 +3802,11 @@ function bindReader() {
       if (k === 'chapters') return rdChapters();
       if (k === 'voice') return rdVoice();
       if (k === 'aa') return rdLook();
+      if (k === 'search') return rdSearch();
       return;
     }
     const sp = e.target.closest('.rd-s');
+    if (String(getSelection()).trim()) return;
     if (RD.swiped && Date.now() - RD.swiped < 400) return;
     if (RD.mode === 'page') { // tap the edges to turn, like a book
       const x = e.clientX / window.innerWidth;
@@ -3855,6 +3863,95 @@ function rdVoice() {
     });
   });
 }
+
+/* =====================================================================
+   Reader: highlights, notes and search. A mark covers whole sentences of one chapter and syncs to every device.
+   ===================================================================== */
+const MARK_COLORS = { y: '#ffcc00', g: '#34c759', b: '#5ac8fa', p: '#ff6b9a' };
+const liveMarks = () => (S.marks || []).filter(m => !m.del);
+function saveMarks() { kv.set('marks', S.marks); queueStatePush(); }
+function rdPaintMarks() {
+  const body = $('#rd-body'); if (!body) return;
+  body.querySelectorAll('.rd-s.hl').forEach(x => { x.classList.remove('hl', 'has-note', 'hl-join'); x.style.removeProperty('--hl'); delete x.dataset.mark; });
+  for (const m of liveMarks().filter(m => m.ch === RD.id)) for (let i = m.i0; i <= m.i1; i++) {
+    const el = body.querySelector(`.rd-s[data-i="${i}"]`); if (!el) continue;
+    el.classList.add('hl'); el.style.setProperty('--hl', MARK_COLORS[m.color] || MARK_COLORS.y); el.dataset.mark = m.id;
+    if (m.note && i === m.i1) el.classList.add('has-note');
+    if (i < m.i1) el.classList.add('hl-join');
+  }
+}
+function rdSelRange() {
+  const sel = getSelection(); if (!sel || sel.isCollapsed || !String(sel).trim()) return null;
+  const body = $('#rd-body'), r = sel.getRangeAt(0); if (!body.contains(r.commonAncestorContainer)) return null;
+  const at = n => (n.nodeType === 1 ? n : n.parentElement)?.closest('.rd-s');
+  let a = at(r.startContainer), b = at(r.endContainer);
+  const all = [...body.querySelectorAll('.rd-s')].filter(x => r.intersectsNode(x));
+  if (!a) a = all[0]; if (!b) b = all[all.length - 1]; if (!a || !b) return null;
+  const i0 = Math.min(+a.dataset.i, +b.dataset.i), i1 = Math.max(+a.dataset.i, +b.dataset.i);
+  return { i0, i1, rect: r.getBoundingClientRect(), text: String(sel).trim() };
+}
+function rdMenuHide() { $('#rd-menu')?.remove(); }
+function rdMenuShow() {
+  const sr = rdSelRange(); rdMenuHide(); if (!sr) return;
+  const m = document.createElement('div'); m.id = 'rd-menu'; m.className = 'rd-menu';
+  m.innerHTML = `<span class="rdm-hl">Highlight${Object.entries(MARK_COLORS).map(([k, c]) => `<button data-c="${k}" style="background:${c}" aria-label="Highlight ${k}"></button>`).join('')}</span><button data-m="note">Note</button><button data-m="copy">Copy</button>`;
+  document.body.appendChild(m);
+  const w = m.offsetWidth, top = sr.rect.top - m.offsetHeight - 10;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, sr.rect.left + sr.rect.width / 2 - w / 2)) + 'px';
+  m.style.top = (top < 60 ? sr.rect.bottom + 10 : top) + 'px';
+  m.addEventListener('pointerdown', e => e.preventDefault());
+  m.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const t = rdT(RD.id), text = rdText(t).slice(sr.i0, sr.i1 + 1).map(x => x[1]).join(' ');
+    if (b.dataset.m === 'copy') { navigator.clipboard?.writeText(sr.text).then(() => toast('Copied')); }
+    else if (b.dataset.m === 'note') { getSelection().removeAllRanges(); rdMenuHide(); return rdNote({ i0: sr.i0, i1: sr.i1, text }); }
+    else addMark({ i0: sr.i0, i1: sr.i1, text, color: b.dataset.c });
+    getSelection().removeAllRanges(); rdMenuHide();
+  });
+}
+function addMark({ i0, i1, text, color = 'y', note = '' }) {
+  const t = rdT(RD.id);
+  // a new mark replaces any it overlaps in the same chapter, keeping the older note if this one has none
+  const over = liveMarks().filter(m => m.ch === RD.id && m.i0 <= i1 && m.i1 >= i0);
+  if (!note) note = over.find(m => m.note)?.note || '';
+  for (const m of over) { m.del = true; m.at = Date.now(); }
+  S.marks = [...(S.marks || []), { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), book: t.album || '', bookKey: RD.v?.map.has(t.id) ? 'v:' + t.id.split(':')[0] : bookKey(t), ch: RD.id, chTitle: t.title, i0, i1, text: text.slice(0, 600), color, note, at: Date.now() }];
+  saveMarks(); rdPaintMarks(); haptic?.();
+}
+function rdNote(sr) {
+  sheet(`<h2>Note</h2><p class="muted rd-note-q">“${esc(sr.text.slice(0, 220))}${sr.text.length > 220 ? '…' : ''}”</p><textarea id="rd-note-in" class="input rd-note-in" rows="4" placeholder="Write a note"></textarea><div class="rd-note-acts"><button class="btn primary" id="rd-note-save">Save note</button></div>`, el => {
+    const i = el.querySelector('#rd-note-in'); setTimeout(() => i.focus(), 250);
+    el.querySelector('#rd-note-save').onclick = () => { const v = i.value.trim(); closeSheet(); if (v) { addMark({ ...sr, note: v }); toast('Note saved'); } };
+  });
+}
+function rdSearch() {
+  const t = rdT(RD.id); if (!t) return;
+  const key = RD.v?.map.has(t.id) ? 'v:' + t.id.split(':')[0] : bookKey(t), ch = rdList(t);
+  const marksHtml = () => { const ms = liveMarks().filter(m => m.bookKey === key).sort((a, b) => ch.findIndex(c => c.id === a.ch) - ch.findIndex(c => c.id === b.ch) || a.i0 - b.i0);
+    return ms.length ? `<h3 class="rd-sh-h">Your highlights &amp; notes</h3>${ms.map(m => `<div class="rd-res rd-mark" data-ch="${esc(m.ch)}" data-i="${m.i0}"><small>${esc(m.chTitle || '')} · ${m.note ? 'Note' : 'Highlight'}</small><span style="--hl:${MARK_COLORS[m.color] || MARK_COLORS.y}">${m.note ? `<b>${esc(m.note)}</b>` : ''}${esc(m.text.slice(0, 160))}${m.text.length > 160 ? '…' : ''}</span><button class="rd-unmark" data-id="${esc(m.id)}" aria-label="Remove">${icon('x')}</button></div>`).join('')}` : '<p class="muted rd-sh-empty">Select any text while reading to highlight it or add a note.</p>'; };
+  sheet(`<h2>Search this book</h2><label class="search-box">${icon('search')}<input id="rd-q" class="input" type="search" placeholder="Words or a phrase" autocomplete="off" enterkeyhint="search"></label><div id="rd-sres">${marksHtml()}</div>`, el => {
+    const q = el.querySelector('#rd-q'), out = el.querySelector('#rd-sres');
+    const run = () => {
+      const w = q.value.trim().toLowerCase(); if (w.length < 2) { out.innerHTML = marksHtml(); return; }
+      const hits = [];
+      for (const c of ch) { const s = rdText(c); if (!s) continue; s.forEach(([, txt], i) => { const k = txt.toLowerCase().indexOf(w); if (k >= 0 && hits.length < 200) hits.push({ c, i, txt, k }); }); }
+      const mk = h => { const a = Math.max(0, h.k - 50); return (a ? '…' : '') + esc(h.txt.slice(a, h.k)) + '<mark>' + esc(h.txt.slice(h.k, h.k + w.length)) + '</mark>' + esc(h.txt.slice(h.k + w.length, h.k + w.length + 90)) + (h.k + w.length + 90 < h.txt.length ? '…' : ''); };
+      out.innerHTML = `<div class="rd-sh-n">${hits.length ? `${hits.length >= 200 ? '200+' : hits.length} found` : 'Nothing found'}</div>${hits.map(h => `<div class="rd-res" data-ch="${esc(h.c.id)}" data-i="${h.i}"><small>${esc(h.c.title)}</small><span>${mk(h)}</span></div>`).join('')}`;
+    };
+    q.addEventListener('input', () => { clearTimeout(q._t); q._t = setTimeout(run, 150); });
+    setTimeout(() => q.focus(), 250);
+    out.addEventListener('click', e => {
+      const x = e.target.closest('.rd-unmark');
+      if (x) { e.stopPropagation(); const m = (S.marks || []).find(m => m.id === x.dataset.id); if (m) { m.del = true; m.at = Date.now(); saveMarks(); rdPaintMarks(); } x.closest('.rd-res').remove(); return; }
+      const r = e.target.closest('.rd-res'); if (!r) return;
+      closeSheet(); if (RD.id !== r.dataset.ch) { RD.id = r.dataset.ch; paintReader(); }
+      setTimeout(() => { const el2 = $(`#rd-body .rd-s[data-i="${r.dataset.i}"]`); if (!el2) return; RD.userScrolled = Date.now();
+        if (RD.mode === 'page') { const b = $('#rd-body'); b.scrollTo({ left: Math.floor((el2.offsetLeft) / b.clientWidth) * b.clientWidth }); } else el2.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el2.classList.add('rd-flash'); setTimeout(() => el2.classList.remove('rd-flash'), 1600); }, 120);
+    });
+  });
+}
+document.addEventListener('selectionchange', () => { if (!RD.id) return; clearTimeout(rdMenuShow.t); rdMenuShow.t = setTimeout(() => { const s = getSelection(); if (s && !s.isCollapsed && $('#rd-body')?.contains(s.anchorNode)) rdMenuShow(); else rdMenuHide(); }, 250); });
 function rdChapters() {
   const t = rdT(RD.id), ch = rdList(t);
   sheet(`<h2>${esc(t.album || 'Chapters')}</h2><div class="rd-chlist">${ch.map((c, i) => `<button class="rd-chrow${c.id === RD.id ? ' on' : ''}" data-id="${esc(c.id)}"><span class="ch-n">${i + 1}</span><span class="ellipsis">${esc(c.title)}</span><span class="ch-time">${c.duration ? leftTxt(c.duration) : ''}</span></button>`).join('')}</div>`, el => {
