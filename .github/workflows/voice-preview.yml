@@ -9,13 +9,25 @@ permissions:
 jobs:
   preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { v: [0, 1] }      # one preview per machine, in parallel
+    env: { V: "${{ matrix.v }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
+      - uses: actions/cache@v4      # keep the installed voice software and model downloads between rounds
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+            ${{ env.pythonLocation }}
+          key: voice-env-v1
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
       - run: |
+          python -c 'import chatterbox, kokoro, faster_whisper' 2>/dev/null && exit 0
           pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
           pip install -q chatterbox-tts kokoro soundfile faster-whisper librosa
       - name: Warm models
@@ -24,17 +36,17 @@ jobs:
         run: |
           umask 077; openssl genrsa -out /tmp/run.key 3072 2>/dev/null; openssl rsa -in /tmp/run.key -pubout -out run.pub 2>/dev/null
           git config user.name fof-bot; git config user.email bot@users.noreply.github.com
-          git fetch -q origin; git checkout -q --orphan voice-preview-key; git rm -rfq . >/dev/null; git add run.pub; git commit -qm "run key $GITHUB_RUN_ID"; git push -qf origin voice-preview-key
+          git fetch -q origin; git checkout -q --orphan voice-preview-key-$V; git rm -rfq . >/dev/null; git add run.pub; git commit -qm "run key $GITHUB_RUN_ID"; git push -qf origin voice-preview-key-$V
           git checkout -q -f voice-preview
           for i in $(seq 1 120); do
-            if git fetch -q origin voice-preview-in 2>/dev/null && git show FETCH_HEAD:key.enc > /tmp/key.enc 2>/dev/null && git show FETCH_HEAD:text.enc > /tmp/text.enc 2>/dev/null && git show FETCH_HEAD:run.txt 2>/dev/null | grep -qx "$GITHUB_RUN_ID"; then break; fi
+            if git fetch -q origin voice-preview-in-$V 2>/dev/null && git show FETCH_HEAD:key.enc > /tmp/key.enc 2>/dev/null && git show FETCH_HEAD:text.enc > /tmp/text.enc 2>/dev/null && git show FETCH_HEAD:run.txt 2>/dev/null | grep -qx "$GITHUB_RUN_ID"; then break; fi
             sleep 15
           done
           openssl pkeyutl -decrypt -inkey /tmp/run.key -pkeyopt rsa_padding_mode:oaep -in /tmp/key.enc -out /tmp/aes.key
           openssl enc -d -aes-256-cbc -pbkdf2 -pass file:/tmp/aes.key -in /tmp/text.enc -out /tmp/text.txt
           echo "text received ($(wc -w < /tmp/text.txt) words)"
       - name: Render previews
-        run: python tools/preview.py render /tmp/text.txt out
+        run: python tools/preview.py render /tmp/text.txt out $V
       - name: Encrypt audio to the owner's key
         run: |
           umask 077; openssl rand -hex 32 > /tmp/out.key
@@ -43,5 +55,5 @@ jobs:
           openssl pkeyutl -encrypt -pubin -inkey tools/me.pub -pkeyopt rsa_padding_mode:oaep -in /tmp/out.key -out audio.key.enc
       - name: Return encrypted audio
         run: |
-          mv audio.enc audio.key.enc /tmp/; git checkout -q --orphan voice-preview-out; git rm -rfq . >/dev/null; mv /tmp/audio.enc /tmp/audio.key.enc .
-          git add audio.enc audio.key.enc; git commit -qm "encrypted preview $GITHUB_RUN_ID"; git push -qf origin voice-preview-out
+          mv audio.enc audio.key.enc /tmp/; git checkout -q --orphan voice-preview-out-$V; git rm -rfq . >/dev/null; mv /tmp/audio.enc /tmp/audio.key.enc .
+          git add audio.enc audio.key.enc; git commit -qm "encrypted preview $GITHUB_RUN_ID"; git push -qf origin voice-preview-out-$V

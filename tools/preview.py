@@ -220,8 +220,12 @@ def render4(m, ex, cfg, temp, n):
             if j < len(segs) - 1: w.append(np.zeros(int(m.sr * (.95 if j in ends else .75 if len(st_.split()) <= 7 else .55)), np.float32))
         w.append(np.zeros(int(m.sr * 1.3), np.float32))
     return np.concatenate(w)
+# One variant per machine, all running at the same time. Edit this list for each round.
+VARIANTS = [
+    ('Law 3 preview 9 - Preview 8, every sentence settles', .75, .5, .7, 6),
+    ('Law 3 preview 10 - Preview 9, a shade calmer', .72, .5, .65, 6),
+]
+name, ex, cfg, temp, n = VARIANTS[int(sys.argv[4]) if len(sys.argv) > 4 else 0]
 m = ChatterboxTTS.from_pretrained(device='cpu')
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=.75)
-mp3('Law 3 preview 9 - Preview 8, every sentence settles', render4(m, .75, .5, .7, 6), m.sr, LEVEL)
-m.prepare_conditionals('/tmp/ref.wav', exaggeration=.72)
-mp3('Law 3 preview 10 - Preview 9, a shade calmer', render4(m, .72, .5, .65, 6), m.sr, LEVEL)
+m.prepare_conditionals('/tmp/ref.wav', exaggeration=ex)
+mp3(name, render4(m, ex, cfg, temp, n), m.sr, LEVEL)
