@@ -63,6 +63,19 @@ export default {
       return json({ urls });
     }
 
+    // GET /book?url=<link>  → a free book from an approved library, for signed-in people only.
+    // (Those libraries don't let web pages download their books directly.)
+    if (url.pathname === '/book' && req.method === 'GET') {
+      const uid = await userId(req, env);
+      if (!uid) return json({ error: 'sign in' }, 401);
+      let src; try { src = new URL(url.searchParams.get('url') || ''); } catch { return json({ error: 'bad url' }, 400); }
+      const OK = ['www.muslim-library.com', 'muslim-library.com', 'al-islam.org', 'www.al-islam.org'];
+      if (src.protocol !== 'https:' || !OK.includes(src.hostname)) return json({ error: 'not allowed' }, 403);
+      const r = await fetch(src.toString(), { headers: { 'user-agent': 'Mozilla/5.0 FofMusic' }, redirect: 'follow' });
+      if (!r.ok || !OK.includes(new URL(r.url).hostname)) return json({ error: 'download failed', status: r.status }, 502);
+      return new Response(r.body, { headers: { ...cors, 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, no-store' } });
+    }
+
     if (!url.pathname.startsWith('/f/')) return json({ ok: true, service: 'cadence-files' });
     const path = decodeURIComponent(url.pathname.slice(3));
     if (!path || path.includes('..')) return json({ error: 'bad path' }, 400);

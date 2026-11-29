@@ -4108,7 +4108,7 @@ function storyTile(x) {
 function storiesShelf() {
   return `<section class="section st-shelf"><div class="section-head"><div><h2>Islamic Stories</h2><div class="section-sub">The prophets, the Quran’s stories, the Seerah and the Companions</div></div></div><div class="shelf st-row">${STORIES.map(storyTile).join('')}</div></section>`;
 }
-/** The iPhone app downloads natively (sites don't let web pages fetch their books); a browser tries directly. */
+/** The iPhone app downloads natively; elsewhere the book comes through your file storage (the libraries block direct downloads). */
 async function storyBlob(url) {
   const H = window.Capacitor?.Plugins?.CapacitorHttp;
   if (H) {
@@ -4117,6 +4117,7 @@ async function storyBlob(url) {
     const bin = atob(r.data), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     return new Blob([u8]);
   }
+  try { return await cloud.fetchBook(url); } catch (e) { console.warn('book', e); }
   const r = await fetch(url); if (!r.ok) throw Error(r.status); return r.blob();
 }
 /** Adds a free story book: straight in when its library allows it, otherwise from its download page. */
