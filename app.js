@@ -3142,6 +3142,7 @@ document.addEventListener('click', async e => {
       case 'hd-play': { const [k, b, n] = id.split(':'); return hdPlay(k, +b, +n); }
       case 'hd-open': { const [k, b, n] = id.split(':'); HD.scrollTo = +n; return go(`hadith/${k}/${b}`); }
       case 'hd-resume': return hdResume();
+      case 'story-get': return storyGet(id);
       case 'hd-show': S.settings.hdShow = id; saveSettings(); return render();
       case 'hd-voice': return hdVoiceSheet();
       case 'hd-set-voice': S.settings.hdVoice = id; saveSettings(); toast(id === 'british' ? 'Deep British voice' : 'Deep American voice'); return render();
@@ -3603,7 +3604,7 @@ function sendBook(f) {
       try {
         const store = await cloud.uploadFile(path, new Blob([f], { type: ext === 'pdf' ? 'application/pdf' : 'application/epub+zip' }));
         const info = /\.epub$/i.test(f.name) ? await epubInfo(f) : {};
-        S.bookQueue = [{ id, name: info.title ? `${info.title}${info.author ? ` (${info.author})` : ''}` : name, file: f.name, path, r2: store === 'r2', voice: b.dataset.v, cover: info.cover || null, about: info.about || '', status: 'waiting', added: Date.now(), at: Date.now() }, ...(S.bookQueue || [])];
+        S.bookQueue = [{ id, name: S.storyNext ? name : info.title ? `${info.title}${info.author ? ` (${info.author})` : ''}` : name, file: f.name, path, r2: store === 'r2', voice: b.dataset.v, cover: info.cover || null, about: info.about || '', status: 'waiting', added: Date.now(), at: Date.now(), ...(S.storyNext ? { story: S.storyNext } : {}) }, ...(S.bookQueue || [])]; S.storyNext = null;
         kv.set('bookQueue', S.bookQueue); queueStatePush(); render();
         toast('Added. Tap it to start listening.');
       } catch (e) { toast('Couldn’t send the book. Try again in a moment.'); console.warn(e); }
@@ -4081,12 +4082,52 @@ function queueTile(b) {
   return `<div class="bt"><div class="bt-art"><div class="bt-cover" data-action="read-queued" data-id="${esc(b.id)}" role="button">${b.cover ? `<div class="book-cover big"><img src="${b.cover}" alt=""></div>` : `<div class="book-cover big bt-blank"><span>${esc(b.name.replace(/\s*\(.*$/, ''))}</span></div>`}</div>${/\.epub$/i.test(b.file || '') ? `<button class="bt-badge bt-play" data-action="listen-queued" data-id="${esc(b.id)}" aria-label="Listen">${b.status === 'narrating' ? ring(pctOf(b.line), '#ff9f0a') : ''}${icon('play')}</button>` : `<span class="bt-badge">${ring(pctOf(b.line), '#ff9f0a')}</span>`}</div>
     <div class="bt-t ellipsis">${esc(b.name.replace(/\s*\(.*$/, ''))}</div><div class="bt-s ellipsis">${b.voice === 'british' ? 'British voice' : 'American voice'} · ${S.pod.prog['v:' + b.id] ? `${Math.round((S.pod.prog['v:' + b.id].ch / (S.pod.prog['v:' + b.id].n || 1)) * 100)}% · Continue` : 'Ready to play'}</div></div>`;
 }
+/* Islamic Stories: free books (for personal, non-commercial use) that belong on their own shelf in Audiobooks */
+const STORIES = [
+  { id: 'ik-prophets', t: 'Stories of the Prophets', a: 'Ibn Kathir', m: /stories of the prophets/i, by: /kathir/i, c: '#3a2a17', f: '#e6c98a', ar: 'قصص الأنبياء', src: 'Muslim Library', url: 'https://www.muslim-library.com/dl/books/English_Stories_of_the_Prophets.pdf', page: 'https://www.muslim-library.com/english/stories-of-the-prophets/' },
+  { id: 'ik-quran', t: 'Stories of the Quran', a: 'Ibn Kathir', m: /stories of the qur/i, c: '#1a2a24', f: '#9fd1bf', ar: 'قصص القرآن', src: 'Muslim Library', url: 'https://www.muslim-library.com/dl/books/English_Stories_Of_The_Quran.pdf', page: 'https://www.muslim-library.com/english/stories-of-the-quran/' },
+  { id: 'nd-prophets', t: 'Stories of the Prophets', a: 'Abul Hasan Ali Nadwi', m: /stories of the prophets/i, by: /nadwi/i, c: '#16314a', f: '#b5d4f4', ar: 'قصص النبيين', src: 'Muslim Library', url: 'https://www.muslim-library.com/dl/books/English_STORIES_OF_THE_PROPHETS.pdf', page: 'https://www.muslim-library.com/english/stories-of-the-prophets/' },
+  { id: 'nd-muhammad', t: 'Muhammad: The Last Prophet', a: 'Abul Hasan Ali Nadwi', m: /muhammad.*last prophet/i, c: '#3b1b26', f: '#efb6cb', ar: 'السيرة النبوية', src: 'Muslim Library', url: 'https://www.muslim-library.com/dl/books/English_MUHAMMAD_The_Last_Prophet_A_Model_For_All_Time.pdf', page: 'https://www.muslim-library.com/english/muhammad-the-last-prophet-a-model-for-all-time/' },
+  { id: 'msa-companions', t: 'Biographies of the Companions', a: 'MSA-USC', m: /companions/i, c: '#24243e', f: '#cdb8ee', ar: 'سير الصحابة', src: 'Muslim Library', url: 'https://www.muslim-library.com/dl/books/English_Biographies_of_the_Companions_Sahaabah.pdf', page: 'https://www.muslim-library.com/english/biographies-of-the-companions-sahaabah/' },
+  { id: 'ti-prophets', t: 'Stories of the Prophets for Young Readers', a: 'Tawhid Institute', m: /stories of the prophets/i, by: /tawhid|young/i, c: '#2f3320', f: '#d6e09a', ar: 'قصص الأنبياء', src: 'Al-Islam.org', url: 'https://al-islam.org/printepub/book/export/html/18339', page: 'https://al-islam.org/node/18339', epub: true },
+];
+/** The book in your library that a story book became, if you've added it. */
+function storyOwned(x) {
+  const fit = s => x.m.test(s || '') && (!x.by || x.by.test(s || ''));
+  for (const [k, ch] of books()) if (fit(`${ch[0].album} ${ch[0].artist}`) || (S.storyIds || {})[x.id] === k) return { kind: 'book', k, ch };
+  for (const b of S.bookQueue || []) if (b.story === x.id || (!b.story && fit(`${b.name} ${b.file}`))) return { kind: 'queue', b };
+  return null;
+}
+function storyTile(x) {
+  const o = storyOwned(x);
+  if (o?.kind === 'book') return bookTile([o.k, o.ch]);
+  if (o?.kind === 'queue' && o.b.status !== 'done') return queueTile(o.b);
+  return `<div class="bt"><div class="bt-art"><div class="bt-cover" data-action="story-get" data-id="${x.id}" role="button"><div class="book-cover big st-cover" style="background:${x.c};color:${x.f}"><span class="st-ar" dir="rtl" lang="ar">${esc(x.ar)}</span><span class="st-t">${esc(x.t)}</span><span class="st-a">${esc(x.a)}</span></div></div><button class="bt-badge bt-play st-get" data-action="story-get" data-id="${x.id}" aria-label="Add">${icon('plus')}</button></div>
+    <div class="bt-t ellipsis">${esc(x.t)}</div><div class="bt-s ellipsis">${esc(x.a)} · Free</div></div>`;
+}
+function storiesShelf() {
+  return `<section class="section st-shelf"><div class="section-head"><div><h2>Islamic Stories</h2><div class="section-sub">The prophets, the Quran’s stories, the Seerah and the Companions</div></div></div><div class="shelf st-row">${STORIES.map(storyTile).join('')}</div></section>`;
+}
+/** Adds a free story book: straight in when its library allows it, otherwise from its download page. */
+async function storyGet(id) {
+  const x = STORIES.find(s => s.id === id); if (!x) return;
+  const o = storyOwned(x); if (o) return o.kind === 'book' ? go('book/' + encodeURIComponent(o.k)) : readQueued(o.b.id);
+  if (!S.user) return toast('Sign in to add books');
+  toast(`Getting ${x.t}…`);
+  try {
+    const r = await fetch(x.url); if (!r.ok) throw Error(r.status);
+    const f = new File([await r.blob()], `${x.t} (${x.a}).${x.epub ? 'epub' : 'pdf'}`, { type: x.epub ? 'application/epub+zip' : 'application/pdf' });
+    S.storyNext = x.id; sendBook(f);
+  } catch {
+    sheet(`<h2>${esc(x.t)}</h2><p class="muted">${esc(x.a)} · free from ${esc(x.src)}</p><p>${esc(x.src)} doesn’t let apps download its books directly. Save the ${x.epub ? 'EPUB' : 'PDF'} from their page, then tap Add a book and pick it.</p><div class="actions"><a class="btn primary" href="${esc(x.url)}" target="_blank" rel="noopener" data-close>Get the ${x.epub ? 'EPUB' : 'PDF'}</a><button class="btn" data-action="add-book" data-close>Add a book</button></div>`);
+  }
+}
 VIEWS.books = () => {
   setTimeout(fillCovers, 300);
   const all = [...books()].map(([k, ch]) => [k, ch, bookSpot(k)]);
   const pending = (S.bookQueue || []).filter(b => b.status !== 'done' && !all.some(([, ch]) => narratingFor(ch[0].album) === b));
   const add = `<button class="pill-btn bk-add" data-action="add-book">${icon('plus')}Add a book</button>`;
-  if (!all.length && !pending.length) return `<div class="page-head"><h1>Audiobooks</h1></div><div class="empty-state book-empty">${icon('book')}<h2>Your own audiobooks</h2><p>${BOOK_HOW}</p><button class="btn primary" data-action="add-book">${icon('plus')}Add a book</button></div>`;
+  if (!all.length && !pending.length) return `<div class="page-head"><h1>Audiobooks</h1></div><div class="empty-state book-empty">${icon('book')}<h2>Your own audiobooks</h2><p>${BOOK_HOW}</p><button class="btn primary" data-action="add-book">${icon('plus')}Add a book</button></div>${storiesShelf()}`;
   const going = all.filter(x => x[2]?.started && !x[2].finished).sort((a, b) => b[2].at - a[2].at);
   const vGoing = pending.map(b => [b, S.pod.prog['v:' + b.id]]).filter(x => x[1]).sort((a, b) => b[1].at - a[1].at)[0];
   const pick = vGoing && (!going[0] || vGoing[1].at > going[0][2].at) ? null : going[0] || all.find(x => !narratingFor(x[1][0].album)) || all[0];
@@ -4114,6 +4155,7 @@ VIEWS.books = () => {
   return `<section class="bk-hero">${bg ? `<div class="bk-hero-bg"><img src="${bg}" alt=""></div>` : ''}<div class="bk-hero-in">
       <div class="bk-top"><h1>Audiobooks</h1>${add}</div>${hero}</div></section>
     <div class="bk-tools"><div class="chips bk-chips">${chips}</div><div class="bk-find"><label class="bk-search">${icon('search')}<input id="bk-q" type="search" placeholder="Search books" value="${esc(S.bookQ || '')}" autocomplete="off"></label><select id="bk-sort" class="bk-sort" aria-label="Sort">${[['recent', 'Recent'], ['title', 'Title'], ['author', 'Author']].map(([k, l]) => `<option value="${k}" ${sortBy === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    ${storiesShelf()}
     ${tiles.length ? `<div class="bk-grid">${tiles.join('')}</div>` : `<p class="muted bk-none">No books here yet.</p>`}
     <p class="muted book-how">${BOOK_HOW}</p>`;
 };
