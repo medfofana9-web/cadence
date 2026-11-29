@@ -545,7 +545,7 @@ function route(ev) {
   const libRoutes = ['songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import', 'dz-artist', 'dz-album'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
-    a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && ['feysal', 'reciters'].includes(S.route)) || (r === 'books' && S.route === 'book'));
+    a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && ['feysal', 'reciters'].includes(S.route)) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
   });
   $$('#sidebar-playlists .nav-link').forEach(a => a.classList.toggle('active', (S.route === 'playlist' || S.route === 'smart') && a.dataset.pl === S.param));
   render();
@@ -958,7 +958,7 @@ VIEWS.home = () => {
   const resumeAt = cur && engine.el.paused ? (spotNow() > 5 ? spotNow() : 0) : 0;
   const heroKey = listKey([hero.id], 'Home');
   // recent places first, then fill with mixes and your own lists so the grid never looks empty
-  const seenR = new Set(); const pad = [...dailyMixes().slice(0, 4).map((m, i) => ({ route: '#/daily/' + (i + 1), title: 'Daily Mix' })), { route: '#/liked', title: 'Liked Songs' }, ...Object.entries(SMART).filter(([k]) => k !== 'recently-played').map(([k, d]) => ({ route: '#/smart/' + k, title: d.title }))];
+  const seenR = new Set(); const pad = [...dailyMixes().slice(0, 4).map((m, i) => ({ route: '#/daily/' + (i + 1), title: 'Daily Mix' })), { route: '#/liked', title: 'Liked Songs' }, ...Object.entries(SMART).filter(([k]) => k !== 'recently-played' && k !== 'never-played').map(([k, d]) => ({ route: '#/smart/' + k, title: d.title }))];
   let ctxTiles = [...S.ctxs, ...pad].filter(c => { const r = hrefFor(c); if (seenR.has(r)) return false; seenR.add(r); return true; }).map(c => ctxTile(c)).filter(Boolean).slice(0, 6);
   if (ctxTiles.length % 2) ctxTiles = ctxTiles.slice(0, -1);
   const dailies = dailyMixes().filter(m => m.tracks.length >= 10);
@@ -1384,10 +1384,10 @@ VIEWS.library = () => {
   const row = (href, icon, label, n) => `<a class="lib-row" href="#/${href}"><svg><use href="#i-${icon}"/></svg><span>${label}</span><span class="muted">${n ?? ''}</span><svg class="chev"><use href="#i-back"/></svg></a>`;
   const smarts = Object.entries(SMART).filter(([, d]) => !d.moment).map(([k, d]) => [k, d, d.get(visible())]).filter(x => x[2].length);
   return `<div class="page-head"><h1>Library</h1><a class="icon-btn" href="#/settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></a></div>
-    <div class="lib-rows">${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${row('songs', 'note', 'Songs', visible().length)}${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') + row('insights', 'chart', 'Your listening', '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
+    <div class="lib-rows">${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${row('songs', 'note', 'Songs', visible().length)}${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
     ${recentAlbumsShelf()}
     ${momentShelf()}
-    <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions"><a class="see-all" data-action="pick-playlists">Import from Apple Music</a><a class="see-all" data-action="new-playlist">New playlist</a></div></div>
+    <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions">${S.playlists.size ? '' : '<a class="see-all" data-action="pick-playlists">Import from Apple Music</a>'}<a class="see-all" data-action="new-playlist">New playlist</a></div></div>
     ${pls.length ? `<div class="grid">${pls.map(p => collCard({ href: 'playlist/' + p.id, title: p.name, sub: count(p.tracks.length), tracks: p.tracks.map(id => T(id)).filter(Boolean), img: S.plCovers.get(p.id) })).join('')}</div>` : '<p class="muted">No playlists yet.</p>'}</section>
     ${smarts.length ? `<section class="section"><div class="section-head"><h2>Smart playlists</h2></div><div class="grid">${smarts.map(([k, d, ts]) => collCard({ href: 'smart/' + k, title: d.title, sub: count(ts.length), tracks: ts, badge: '<svg><use href="#i-spark"/></svg>' })).join('')}</div></section>` : ''}`;
 };
@@ -4497,10 +4497,10 @@ const hrs = h => h >= 10 ? Math.round(h).toLocaleString() : h.toFixed(1);
 const hoursText = h => h < 1 ? `${Math.max(1, Math.round(h * 60))} minutes` : `${hrs(h)} hours`;
 VIEWS.replay = () => {
   const r = replayData();
-  if (r.plays < 5) return `${back()}<div class="page-head"><h1>Replay ${r.year}</h1></div><div class="empty-state small"><h2>Keep listening</h2><p>Your Replay fills in as you play music this year. Only real listening counts.</p></div>`;
+  if (r.plays < 5) return `${back()}<div class="page-head"><h1>Replay ${r.year}</h1></div><div class="empty-state small"><h2>Keep listening</h2><p>Your Replay fills in as you play music this year. Only real listening counts.</p><a class="btn ghost" href="#/insights">All your listening</a></div>`;
   const key = listKey(r.topSongs.map(x => x.t.id), `Replay ${r.year}`);
   const mMax = Math.max(...r.months, 1), nowM = new Date().getMonth();
-  return `${back()}<div class="page-head"><div><h1>Replay ${r.year}</h1><div class="section-sub">Updated as you listen</div></div></div>
+  return `${back()}<div class="page-head"><div><h1>Replay ${r.year}</h1><div class="section-sub">Updated as you listen</div></div><a class="btn ghost" href="#/insights">All your listening</a></div>
     <button class="rp-story-btn" data-action="rp-story" style="${ambient(r.topSongs[0]?.t.colors)}"><img src="${artOf(r.topSongs[0]?.t, 'full')}" alt=""><span><b>Your ${r.year} story</b><em>${hoursText(r.hours)}, your top song, artist and more</em></span>${icon('play')}</button>
     <div class="rp-stats"><div class="stat"><span>${r.hours < 1 ? 'Minutes' : 'Hours'}</span><b>${r.hours < 1 ? Math.max(1, Math.round(r.hours * 60)) : hrs(r.hours)}</b></div><div class="stat"><span>Songs</span><b>${r.songs.toLocaleString()}</b></div><div class="stat"><span>Artists</span><b>${r.artists.toLocaleString()}</b></div><div class="stat"><span>Top genre</span><b class="ellipsis">${esc(r.topGenre || '—')}</b></div></div>
     <section class="section"><div class="section-head"><h2>Top Songs</h2><button class="btn small" data-play-list="${key}" data-i="0">${icon('play')}Play all</button></div>
