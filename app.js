@@ -217,6 +217,7 @@ function playerSnap() {
 async function adoptPlayer(r, { live = false } = {}) {
   if (r?.dev !== DEV.id && (r?.at || 0) > (S.remotePlayer?.at || 0)) S.remotePlayer = r;
   if (!r?.queue?.length || r.dev === DEV.id || !engine.el.paused) return;
+  if (await natSounding()) { natCheck(); return; } // the phone is still playing something: never swap the song under you
   if (!live && (r.at || 0) <= (P.activeAt || 0) + 1000) return;
   const curId = r.queue[r.idx]; if (!T(curId)) return;
   // Ask before transferring playback to or from the iPhone.
@@ -255,6 +256,8 @@ async function adoptPlayer(r, { live = false } = {}) {
 const natMark = (i, id) => { try { localStorage.setItem('fof-nat-' + i, id || ''); } catch {} };
 const natTrack = i => { try { return localStorage.getItem('fof-nat-' + i) || ''; } catch { return ''; } };
 const natPos = () => Promise.all([0, 1].map(id => NATIVE.position({ id }).catch(() => null)));
+/** True when the phone's own player is making sound, whatever the screen thinks. */
+const natSounding = async () => { if (!NATIVE?.position) return false; try { return (await natPos()).some(p => p?.playing); } catch { return false; } };
 function natFollow(el, i, pos, id) {
   if (!el._src) el._src = 'native:' + id;
   Object.assign(el, { readyState: 4, _waiting: false, _heard: performance.now() });
@@ -581,13 +584,13 @@ async function checkVersion() {
     pendingUpdate = version;
     let last = {}; try { last = JSON.parse(sessionStorage.getItem('fof-fresh') || '{}'); } catch {}
     const recentlyTried = last.v === version && Date.now() - (last.t || 0) < 120000; // the site can take a minute to publish everywhere
-    if (!recentlyTried && engine.el.paused && !IMP.running) { try { sessionStorage.setItem('fof-fresh', JSON.stringify({ v: version, t: Date.now() })); } catch {} return applyUpdate(); }
+    if (!recentlyTried && engine.el.paused && !IMP.running && !(await natSounding())) { try { sessionStorage.setItem('fof-fresh', JSON.stringify({ v: version, t: Date.now() })); } catch {} return applyUpdate(); }
     $('#update-bar').classList.add('show');
   } catch {}
 }
 function updateWhenQuiet() {
   if (!pendingUpdate || IMP.running || P.mem) return;
-  setTimeout(() => { if (pendingUpdate && engine.el.paused && !IMP.running && !P.mem) applyUpdate(); }, 1500);
+  setTimeout(async () => { if (pendingUpdate && engine.el.paused && !IMP.running && !P.mem && !(await natSounding())) applyUpdate(); }, 1500);
 }
 for (const el of engine.els) el.addEventListener('pause', () => { if (document.hidden || IN_APP) updateWhenQuiet(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) updateWhenQuiet(); });
@@ -830,7 +833,7 @@ function groups(kind) {
       continue;
     }
     else if (kind === 'album') { if (!t.album) continue; k = `${t.album}\u0001${albumArtist(t)}`; }
-    else if (kind === 'mix') k = browseGenre(t.category === 'Music' ? (t.genre || 'Music') : t.category);
+    else if (kind === 'mix') k = browseGenre(t.category === 'Music' ? (t.genre || 'Music') : t.category || 'Music');
     else if (kind === 'genre') { if (!t.genre) continue; k = browseGenre(t.genre); }
     if (!m.has(k)) m.set(k, []);
     m.get(k).push(t);
@@ -6048,7 +6051,7 @@ const ACT2 = {
 };
 
 /* for checking things from the console */
-window.__fof = { paintNow, epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC, engine, natCheck, natAdopt, loadTrack };
+window.__fof = { paintNow, epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC, engine, natCheck, natAdopt, loadTrack, adoptPlayer };
 
 /* =====================================================================
    Mac app: imports new songs from your folders in the background and
