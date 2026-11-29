@@ -4108,6 +4108,17 @@ function storyTile(x) {
 function storiesShelf() {
   return `<section class="section st-shelf"><div class="section-head"><div><h2>Islamic Stories</h2><div class="section-sub">The prophets, the Quran’s stories, the Seerah and the Companions</div></div></div><div class="shelf st-row">${STORIES.map(storyTile).join('')}</div></section>`;
 }
+/** The iPhone app downloads natively (sites don't let web pages fetch their books); a browser tries directly. */
+async function storyBlob(url) {
+  const H = window.Capacitor?.Plugins?.CapacitorHttp;
+  if (H) {
+    const r = await H.request({ url, method: 'GET', responseType: 'blob', connectTimeout: 30000, readTimeout: 120000 });
+    if (r.status >= 400 || !r.data) throw Error('download ' + r.status);
+    const bin = atob(r.data), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([u8]);
+  }
+  const r = await fetch(url); if (!r.ok) throw Error(r.status); return r.blob();
+}
 /** Adds a free story book: straight in when its library allows it, otherwise from its download page. */
 async function storyGet(id) {
   const x = STORIES.find(s => s.id === id); if (!x) return;
@@ -4115,8 +4126,7 @@ async function storyGet(id) {
   if (!S.user) return toast('Sign in to add books');
   toast(`Getting ${x.t}…`);
   try {
-    const r = await fetch(x.url); if (!r.ok) throw Error(r.status);
-    const f = new File([await r.blob()], `${x.t} (${x.a}).${x.epub ? 'epub' : 'pdf'}`, { type: x.epub ? 'application/epub+zip' : 'application/pdf' });
+    const f = new File([await storyBlob(x.url)], `${x.t} (${x.a}).${x.epub ? 'epub' : 'pdf'}`, { type: x.epub ? 'application/epub+zip' : 'application/pdf' });
     S.storyNext = x.id; sendBook(f);
   } catch {
     sheet(`<h2>${esc(x.t)}</h2><p class="muted">${esc(x.a)} · free from ${esc(x.src)}</p><p>${esc(x.src)} doesn’t let apps download its books directly. Save the ${x.epub ? 'EPUB' : 'PDF'} from their page, then tap Add a book and pick it.</p><div class="actions"><a class="btn primary" href="${esc(x.url)}" target="_blank" rel="noopener" data-close>Get the ${x.epub ? 'EPUB' : 'PDF'}</a><button class="btn" data-action="add-book" data-close>Add a book</button></div>`);
