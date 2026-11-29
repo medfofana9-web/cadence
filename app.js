@@ -249,6 +249,57 @@ async function adoptPlayer(r, { live = false } = {}) {
   setTimeout(() => { if (engine.el.paused && current()?.id === curId) toast(`Continue “${title}” from your ${from}?`, ['Play here', () => engine.el.play()]); else toast(`Continuing from your ${from}`); }, 1500);
 }
 
+/* iPhone: what you hear and what the screen shows are always the same thing.
+   The phone's player keeps playing when the app's page restarts or a second player is left running,
+   so the page asks the phone what is actually playing and follows it. */
+const natMark = (i, id) => { try { localStorage.setItem('fof-nat-' + i, id || ''); } catch {} };
+const natTrack = i => { try { return localStorage.getItem('fof-nat-' + i) || ''; } catch { return ''; } };
+const natPos = () => Promise.all([0, 1].map(id => NATIVE.position({ id }).catch(() => null)));
+function natFollow(el, i, pos, id) {
+  if (!el._src) el._src = 'native:' + id;
+  Object.assign(el, { readyState: 4, _waiting: false, _heard: performance.now() });
+  if (Number.isFinite(pos.t)) el._t = pos.t; if (pos.d) el._d = pos.d;
+  if (el._paused) { el._paused = false; el.fire('play'); }
+  el.fire('playing'); el.fire('timeupdate');
+}
+/** At start-up: if the phone is already playing a song, show that song at its real spot instead of the last save. */
+async function natAdopt(saved) {
+  if (!NATIVE?.position) return false;
+  try {
+    const pos = await natPos();
+    const i = [0, 1].find(k => pos[k]?.playing && T(natTrack(k)));
+    if (i === undefined) return false;
+    const id = natTrack(i), q = (saved?.queue || []).filter(x => T(x));
+    if (pos[1 - i]?.playing) NATIVE.pause({ id: 1 - i }).catch(() => {});
+    Object.assign(P, q.includes(id) ? { queue: q, idx: q.indexOf(id), shuffle: !!saved.shuffle, repeat: saved.repeat || 'off', context: saved.context || '', contextRoute: saved.contextRoute || '', mode: saved.mode || null, seed: saved.seed || null } : { queue: [id], idx: 0 });
+    P.played = (saved?.played || []).filter(x => S.tracks.has(x)); P.resumeId = id; P.resumeAt = pos[i].t || 0;
+    engine.i = i; natFollow(engine.els[i], i, pos[i], id);
+    const t = T(id); paintNow(t); startListen(id); updateMediaSession(t); savePlayer();
+    return true;
+  } catch { return false; }
+}
+let natBusy = false, natOff = 0;
+/** While the app is open: a second player still sounding, or a play button that doesn't match the sound, gets fixed. */
+async function natCheck() {
+  if (!NATIVE?.position || natBusy || document.hidden || engine.ytOn || engine.fading || P.fadeStarted || Date.now() - (engine.advancedAt || 0) < 15000) return;
+  natBusy = true;
+  try {
+    const pos = await natPos(), i = engine.i, act = engine.els[i], sp = engine.els[1 - i], pa = pos[i], ps = pos[1 - i];
+    if (!pa || !ps || engine.i !== i || performance.now() - Math.max(act._actAt || 0, sp._actAt || 0) < 3000) return;
+    const cur = current();
+    if (ps.playing) {
+      if (!pa.playing && cur && natTrack(1 - i) === cur.id) { // the sound is on the other player: follow it
+        act._paused = true; act.fire('pause'); engine.i = 1 - i; natFollow(sp, 1 - i, ps, cur.id); updatePlayIcons(); paintTime();
+      } else { NATIVE.pause({ id: 1 - i }).catch(() => {}); if (!sp._paused) { sp._paused = true; } } // a leftover song playing underneath: stop it
+      return;
+    }
+    if (pa.playing && act.paused && cur) { natFollow(act, i, pa, cur.id); updatePlayIcons(); paintTime(); return; } // sound on, button said paused
+    if (!pa.playing && !act.paused && act._state === 'paused') { if (++natOff >= 2) { natOff = 0; act.interrupted(); updatePlayIcons(); } return; } // button said playing, phone is paused
+    natOff = 0;
+  } catch {} finally { natBusy = false; }
+}
+if (NATIVE) { setInterval(natCheck, 3000); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(natCheck, 300); }); }
+
 /* Live link: the device you're using plays; the others step aside */
 const LIVE = { on: false, starting: false, helloAt: 0, userAt: Date.now() };
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => { LIVE.userAt = Date.now(); }, { capture: true, passive: true });
@@ -329,7 +380,8 @@ async function boot() {
   const saved = await kv.get('player', null);
   // the spot is also kept in quick storage, which survives the app being swiped away mid-save
   try { const q = JSON.parse(localStorage.getItem('fof-spot') || 'null'); if (saved && q && saved.queue?.[saved.idx] === q.id && q.time > (saved.time || 0)) saved.time = q.time; } catch {}
-  if (saved?.queue?.length) {
+  const adopted = await natAdopt(saved);
+  if (!adopted && saved?.queue?.length) {
     P.queue = saved.queue.filter(id => T(id));
     P.idx = Math.min(Math.max(saved.idx, 0), P.queue.length - 1);
     Object.assign(P, { shuffle: !!saved.shuffle, repeat: saved.repeat || 'off', context: saved.context || '', contextRoute: saved.contextRoute || '', mode: saved.mode || null, seed: saved.seed || null, activeAt: saved.at || 0 });
@@ -2083,7 +2135,7 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   if (isBook(t)) { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 5) { P.resumeAt = pr.t; P.resumeId = t.id; } bookSpeed(true); } else if (P.bookRate) bookSpeed(false);
   if (t.kind === 'episode') { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 5) { P.resumeAt = pr.t; P.resumeId = t.id; } }
   paintNow(t);
-  try { await engine.load(src, { gainDb: gainFor(t), autoplay }); }
+  try { const pr = engine.load(src, { gainDb: gainFor(t), autoplay }); if (NATIVE && !engine.ytOn) natMark(engine.i, t.id); await pr; }
   catch (e) { if (e.name === 'NotAllowedError') { updatePlayIcons(); } else if (e.name !== 'AbortError') console.warn(e); }
   if (autoplay) P.played.push(t.id);
   startListen(t.id);
@@ -2316,7 +2368,7 @@ function onTime() {
     const n = peekNext();
     if (n && P.preloadFor !== n.id) {
       P.preloadFor = n.id; const nt = T(n.id);
-      srcFor(nt).then(src => { if (src && P.preloadFor === n.id) engine.preload(n.id, src, gainFor(nt)); });
+      srcFor(nt).then(src => { if (src && P.preloadFor === n.id) { engine.preload(n.id, src, gainFor(nt)); if (NATIVE && engine.spareKey === n.id) natMark(1 - engine.i, n.id); } });
     }
     if (cf && !P.fadeStarted && remain <= cf && remain > .4 && n && engine.hasSpare(n.id)) { P.fadeStarted = true; advanceTo(n.id, Math.min(cf, remain)); }
   }
@@ -5996,7 +6048,7 @@ const ACT2 = {
 };
 
 /* for checking things from the console */
-window.__fof = { paintNow, epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC };
+window.__fof = { paintNow, epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC, engine, natCheck, natAdopt, loadTrack };
 
 /* =====================================================================
    Mac app: imports new songs from your folders in the background and
