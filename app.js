@@ -239,7 +239,10 @@ async function adoptPlayer(r, { live = false } = {}) {
 }
 
 /* Live link: the device you're using plays; the others step aside */
-const LIVE = { on: false, starting: false, helloAt: 0 };
+const LIVE = { on: false, starting: false, helloAt: 0, userAt: Date.now() };
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => { LIVE.userAt = Date.now(); }, { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) LIVE.userAt = Date.now(); });
+addEventListener('focus', () => { LIVE.userAt = Date.now(); });
 async function liveStart() {
   if (!S.user || LIVE.on || LIVE.starting) return;
   LIVE.starting = true;
@@ -251,7 +254,9 @@ function liveCheck() { if (S.user && LIVE.on && !cloud.liveOn()) { LIVE.on = fal
 function liveSay(t) { if (LIVE.on) cloud.liveSend({ t, dev: DEV.id, devName: DEV.name, snap: playerSnapMine() }); }
 /** Opening the app here: ask whether another device is playing right now. */
 function liveHello() {
-  if (!LIVE.on || document.hidden) return;
+  // only when you're actually using this device: a Mac window sitting open in the background, reconnecting after sleep,
+  // must never pull the music away from the phone in your hand
+  if (!LIVE.on || document.hidden || Date.now() - (LIVE.userAt || 0) > 10000) return;
   LIVE.helloAt = Date.now(); liveSay('hello');
   clearTimeout(LIVE.retry);
   LIVE.retry = setTimeout(() => { if (engine.el.paused && LIVE.helloAt) { LIVE.helloAt = Date.now(); liveSay('hello'); LIVE.retry = setTimeout(() => { if (engine.el.paused && LIVE.helloAt) { LIVE.helloAt = Date.now(); liveSay('hello'); } }, 5000); } }, 3000);
