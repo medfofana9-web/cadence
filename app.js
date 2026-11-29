@@ -4777,6 +4777,10 @@ async function dcSearch() {
   const path = DC.type === 'track' ? 'search' : 'search/' + DC.type;
   const j = await dz(`${path}?limit=30&q=${encodeURIComponent(q)}`); if (my !== DC.n) return;
   DC.results = DC.type === 'track' ? (j?.data || []).map(dzTrack) : (j?.data || []);
+  if (DC.type === 'track') { // songs by the artist you typed come first, keeping the service's order otherwise
+    const k = meta.norm(q), by = r => { const a = meta.norm(r.artist || ''); return a && (a.includes(k) || k.includes(a)) ? 0 : 1; };
+    DC.results = DC.results.map((r, i) => [r, i]).sort((a, b) => by(a[0]) - by(b[0]) || a[1] - b[1]).map(x => x[0]);
+  }
   const b = $('#dc-body'); if (b) b.innerHTML = dcResults();
 }
 function bindDiscover() {
