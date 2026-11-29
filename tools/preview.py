@@ -207,7 +207,7 @@ def best_sentences2(m, p, ex, cfg, temp, n, retries=4, bar=8):
     for j in range(len(sents)):
         best = min(pool[j], key=lambda y: y[0]) if pool[j] else (99, None)
         tries = 0
-        lim = 10 if want[j] <= 3 else retries
+        lim = (6 if text.startswith('#CHUNK') else 10) if want[j] <= 3 else retries
         while best[0] > bar and tries < lim:
             tries += 1
             if j == 0:
@@ -239,6 +239,30 @@ def render4(m, ex, cfg, temp, n):
             if j < len(segs) - 1: w.append(np.zeros(int(m.sr * (.95 if j in ends else .75 if len(st_.split()) <= 7 else .55)), np.float32))
         w.append(np.zeros(int(m.sr * 1.3), np.float32))
     return np.concatenate(w)
+# ---- Whole chapters: each machine reads one slice, in the Preview 11b voice ----
+if text.startswith('#CHUNK'):
+    LIFT = True
+    def pieces(p, maxw=60):
+        """Long paragraphs are read in parts of up to ~60 words (whole sentences), so the model never runs out of breath."""
+        sents = [x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]; out, cur = [], []
+        for x in sents:
+            if cur and len(' '.join(cur + [x]).split()) > maxw: out.append(' '.join(cur)); cur = []
+            cur.append(x)
+        if cur: out.append(' '.join(cur))
+        return out
+    m = ChatterboxTTS.from_pretrained(device='cpu'); m.prepare_conditionals('/tmp/ref.wav', exaggeration=.72)
+    w = [np.zeros(int(m.sr * .2), np.float32)]
+    paras2 = [x for x in paras if x.strip('#') != 'CHUNK']
+    for pi, p in enumerate(paras2):
+        for qi, q in enumerate(pieces(p)):
+            segs, sents = best_sentences2(m, q, .72, .5, .65, 3, retries=2)
+            for j, (seg, st_) in enumerate(zip(segs, sents)):
+                if seg is None:  # nothing usable came back for this sentence: read it on its own
+                    seg = trim(m.generate(st_, exaggeration=.72, cfg_weight=.5, temperature=.65).squeeze(0).numpy(), m.sr)
+                w.append(seg); w.append(np.zeros(int(m.sr * (.75 if len(st_.split()) <= 7 else .55)), np.float32))
+        w[-1] = np.zeros(int(m.sr * (1.0 if len(p.split()) <= 6 else 1.2)), np.float32)
+        print(f'  paragraph {pi + 1}/{len(paras2)} done', flush=True)
+    sf.write(f'{out}/chunk.wav', np.concatenate(w), m.sr); print('chunk done', flush=True); sys.exit()
 # One variant per machine, all running at the same time. Edit this list for each round.
 # name, exaggeration, cfg, temperature, takes, extra beats
 VARIANTS = [
