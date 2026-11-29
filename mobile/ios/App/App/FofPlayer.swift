@@ -3,6 +3,7 @@ import AVFoundation
 import MediaPlayer
 import AVKit
 import Capacitor
+import UserNotifications
 
 /// Fof Music's iPhone player: two AVPlayers that take turns (so the next song is ready and songs can blend),
 /// lock screen / Control Center / CarPlay Now Playing, and remote controls. The web app drives it.
@@ -27,6 +28,7 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "download", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "widget", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "dailyHadith", returnType: CAPPluginReturnPromise),
     ]
 
     private var players: [AVPlayer] = [AVPlayer(), AVPlayer()]
@@ -177,6 +179,30 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             do { try FileManager.default.moveItem(at: tmp, to: dest); call.resolve(["path": dest.path]) }
             catch { call.reject(error.localizedDescription) }
         }.resume()
+    }
+    // MARK: Hadith of the day: a morning notification for each of the next days (the app refreshes them when opened)
+    @objc func dailyHadith(_ call: CAPPluginCall) {
+        let items = call.getArray("items", JSObject.self) ?? []
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { pending in
+            center.removePendingNotificationRequests(withIdentifiers: pending.map { $0.identifier }.filter { $0.hasPrefix("hadith-") })
+            if items.isEmpty { return call.resolve(["scheduled": 0]) }
+            center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+                guard ok else { return call.resolve(["scheduled": 0, "denied": true]) }
+                var n = 0
+                for it in items {
+                    guard let at = it["at"] as? Double, let title = it["title"] as? String, let body = it["body"] as? String else { continue }
+                    let date = Date(timeIntervalSince1970: at / 1000)
+                    if date <= Date() { continue }
+                    let c = UNMutableNotificationContent(); c.title = title; c.body = body; c.sound = .default
+                    if let route = it["route"] as? String { c.userInfo = ["route": route] }
+                    let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+                    center.add(UNNotificationRequest(identifier: "hadith-\(Int(at))", content: c, trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+                    n += 1
+                }
+                call.resolve(["scheduled": n])
+            }
+        }
     }
     @objc func removeFile(_ call: CAPPluginCall) {
         if let name = call.getString("name") { try? FileManager.default.removeItem(at: dir().appendingPathComponent(name)) }
