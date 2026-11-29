@@ -293,7 +293,7 @@ async function boot() {
   const [tracks, pls, arts, thumbs] = await Promise.all([db.all('tracks'), db.all('playlists'), db.all('art'), db.all('thumbs')]);
   for (const [id, t] of tracks) S.tracks.set(id, t);
   for (const t of await kv.get('ext', [])) { if (t.kind === 'episode') t.title = pods.tidy(t.title); S.ext.set(t.id, t); }
-  for (const t of feysal.all()) S.ext.set(t.id, t);
+  // YouTube recitations are off (ads); Imam Feysal comes back once his recitations are downloaded audio
   S.pod = await kv.get('pod', { subs: [], prog: {}, saved: {} });
   S.quranSpot = await kv.get('quranSpot', null);
   S.quranSaved = await kv.get('quranSaved', []);
@@ -3343,7 +3343,7 @@ function epRow(ep, { art = true } = {}) {
       <div class="pod-ep-foot"><span class="pod-pill">${icon(current()?.id === ep.id && !engine.el.paused ? 'pause' : 'play')}${esc(timeLeft(ep))}</span>${pct && !pr.done ? `<span class="pod-bar"><i style="width:${pct}%"></i></span>` : ''}
       <button class="icon-btn small pod-dl${saved ? ' on' : ''}" data-action="pod-dl" data-id="${esc(ep.id)}" aria-label="${saved ? 'Saved on this device' : 'Save for offline'}">${icon(saved ? 'saved' : 'download')}</button></div></div></div>`;
 }
-function showTile(sh) { PC.shows.set(sh.id, sh); return `<a class="pod-show" href="#/show/${sh.id}"><img loading="lazy" src="${esc(sh.art)}" alt=""><div class="t ellipsis">${esc(sh.title)}</div><div class="s ellipsis">${esc(sh.author)}</div></a>`; }
+function showTile(sh) { PC.shows.set(sh.id, sh); return `<a class="pod-show" href="#/show/${sh.id}"><img loading="lazy" src="${esc(sh.art)}" alt=""><div class="t ellipsis">${esc(sh.title)}</div>${sh.author && sh.author.toLowerCase() !== sh.title.toLowerCase() ? `<div class="s ellipsis">${esc(sh.author)}</div>` : ''}</a>`; }
 function upNext() {
   const inProg = Object.entries(S.pod.prog).filter(([id, p]) => !p.done && p.t > 5 && S.ext.has(id)).sort((a, b) => b[1].at - a[1].at).map(([id]) => S.ext.get(id));
   const fresh = S.pod.subs.map(s => (PC.eps.get(s.id) || [])[0]).filter(e => e && !S.pod.prog[e.id]);
@@ -4031,6 +4031,7 @@ const avatar = (r, cls = '') => { let h = 0; for (const c of r.name) h = (h * 31
 
 /** Imam Feysal Mohammed: his recitations, streamed from Tarteel Network's YouTube uploads. */
 VIEWS.feysal = (tab) => {
+  if (!S.ext.has(feysal.all()[0]?.id)) { setTimeout(() => go('quran'), 0); return ''; }
   const cat = feysal.catalog(), k = cat[tab || S.param] ? (tab || S.param) : 'complete', al = feysal.ALBUMS.find(a => a.k === k);
   const tracks = cat[k], total = feysal.all().length, mins = Math.round(tracks.reduce((n, t) => n + t.duration, 0) / 60);
   const cur = current(), here = cur?.kind === 'yt' ? cur : null;
@@ -4064,7 +4065,7 @@ VIEWS.quran = () => {
     ${sname ? `<div class="q-continue" data-action="q-resume"><div><div class="q-c-eyebrow">Continue · ${esc(recById(spot.reciter || reciterId())?.name || r.name)}</div><div class="q-c-t">${esc(sname.englishName)}</div><div class="q-c-s">Verse ${spot.ayah} of ${sname.numberOfAyahs}</div><div class="q-c-bar"><i style="width:${Math.max(2, spot.ayah / sname.numberOfAyahs * 100)}%"></i></div></div><span class="q-c-play">${icon('play')}</span></div>` : ''}
     ${d?.ar ? `<a class="q-daily" href="#/quran/${d.s}.${d.v}"><div class="q-daily-ref">Verse of the day · ${esc(d.name)} ${d.v}</div><div class="q-daily-ar" dir="rtl" lang="ar">${esc(d.ar)}</div><div class="q-daily-en">${esc(d.en)}</div></a>` : ''}
     <div class="settings-group q-group"><a class="set-row" href="#/reciters"><span>Reciter</span><span class="set-val">${esc(r.name)}${icon('back', 'chev')}</span></a>
-      <a class="set-row fy-row" href="#/feysal"><span class="fy-row-main"><img src="${feysal.catalog().complete[11].art}" alt=""><span><b>${esc(feysal.NAME)}</b><em>${feysal.all().length} recitations</em></span></span>${icon('back', 'chev')}</a></div>
+</div>
     <div class="seg q-seg" role="tablist">${[['surah', 'Surah'], ['juz', 'Juz'], ['saved', 'Saved']].map(([k, l]) => `<button role="tab" aria-selected="${QR.tab === k}" class="${QR.tab === k ? 'on' : ''}" data-action="q-tab" data-id="${k}">${l}</button>`).join('')}</div>
     ${QR.tab === 'surah' ? `<label class="search-box q-search">${icon('search')}<input id="q-find" class="input" type="search" placeholder="Surah name or number" value="${esc(QR.q)}" autocomplete="off" enterkeyhint="search"></label>` : ''}
     <div id="q-body">${body}</div>`;
