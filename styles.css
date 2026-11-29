@@ -1845,3 +1845,8 @@ body:not(.is-paused) .dr-play .when-paused{display:none}
   .artist-grid .card .t{font-size:13px;text-align:center}.artist-grid .card .s{font-size:12px;text-align:center}
   body:has(> .az-bar) #view .tracks,body:has(> .az-bar) #view .vlist,body:has(> .az-bar) #view .grid{margin-right:14px}
 }
+/* Empty playlist and Liked Songs covers */
+.coll-empty{width:100%;height:100%;display:grid;place-items:center;background:linear-gradient(145deg,#3a3a44,#17171c)}
+.coll-empty svg{width:38%;height:38%;color:rgba(255,255,255,.85);fill:currentColor}
+.coll-empty.liked{background:linear-gradient(145deg,#ff375f,#7a1fd1)}
+.coll-empty.liked svg{color:#fff}

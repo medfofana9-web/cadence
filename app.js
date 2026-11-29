@@ -685,9 +685,10 @@ function fillBigGrid() {
   setTimeout(step, 0);
 }
 function firstArts(tracks, n) { const out = new Set(); for (const t of tracks) { const a = artOf(t); if (a !== PLACEHOLDER) out.add(a); if (out.size >= n) break; } return [...out]; }
-function collageHtml(tracks, custom) {
+function collageHtml(tracks, custom, icon) {
   if (custom) return `<img loading="lazy" src="${custom}" alt="">`;
   const arts = firstArts(tracks, 4);
+  if (!arts.length) return `<div class="coll-empty${icon === 'heart' ? ' liked' : ''}"><svg><use href="#i-${icon || 'note'}"/></svg></div>`;
   if (arts.length >= 4) return `<div class="collage">${arts.slice(0, 4).map(a => `<img loading="lazy" decoding="async" src="${a}" alt="">`).join('')}</div>`;
   return `<img loading="lazy" decoding="async" src="${arts[0] || PLACEHOLDER}" alt="">`;
 }
@@ -724,11 +725,11 @@ function emptyLib() {
     <h2>Your library is empty</h2><p>Bring in the music from your computer. Messy names get cleaned up and album artwork is found automatically.</p>
     <a class="btn primary" href="#/import"><svg><use href="#i-upload"/></svg>Add music</a></div>`;
 }
-function collHead({ img, tracks, eyebrow, title, meta: m, round, actions = '', ctxRoute, custom }) {
+function collHead({ img, tracks, eyebrow, title, meta: m, round, actions = '', ctxRoute, custom, icon }) {
   const key = listKey(tracks.map(t => t.id), title);
   const colors = colorsOf(tracks);
   return `<header class="coll-head" style="${ambient(colors)}">
-    <div class="coll-art ${round ? 'round' : ''}">${img ? `<img src="${img}" alt="">` : collageHtml(tracks, custom)}</div>
+    <div class="coll-art ${round ? 'round' : ''}">${img ? `<img src="${img}" alt="">` : collageHtml(tracks, custom, icon)}</div>
     <div class="coll-info"><div class="eyebrow">${esc(eyebrow)}</div><h1 class="${title.length > 28 ? 'long' : ''}">${esc(title)}</h1><div class="meta">${m}</div>
     <div class="row-actions">${tracks.length ? `<button class="btn primary" data-play-list="${key}" data-i="0" data-ctx-route="${esc(ctxRoute || '')}"><svg><use href="#i-play"/></svg>Play</button>
     <button class="btn" data-play-list="${key}" data-shuffle="1" data-ctx-route="${esc(ctxRoute || '')}"><svg><use href="#i-shuffle"/></svg>Shuffle</button>` : ''}${actions}</div></div></header>`;
@@ -1332,7 +1333,7 @@ VIEWS.album = () => {
 };
 VIEWS.liked = () => {
   const ts = visible().filter(t => t.liked).sort((a, b) => (b.likedAt || 0) - (a.likedAt || 0));
-  return `${collHead({ img: null, tracks: ts, eyebrow: 'Playlist', title: 'Liked Songs', ctxRoute: 'liked', meta: ts.length ? `${count(ts.length)} · ${total(ts)}` : 'Tap the heart on any song to save it here.', actions: dlButton(ts) })}${ts.length ? trackRows(ts, { context: 'Liked Songs', cols: ['album', 'added'] }) : ''}`;
+  return `${collHead({ img: null, icon: 'heart', tracks: ts, eyebrow: 'Playlist', title: 'Liked Songs', ctxRoute: 'liked', meta: ts.length ? `${count(ts.length)} · ${total(ts)}` : 'Tap the heart on any song to save it here.', actions: dlButton(ts) })}${ts.length ? trackRows(ts, { context: 'Liked Songs', cols: ['album', 'added'] }) : ''}`;
 };
 VIEWS.playlist = () => {
   const p = S.playlists.get(S.param);
@@ -4597,7 +4598,7 @@ async function fillDiscover() {
     const have = new Set(visible().map(t => nrm(t.title)));
     const missing = top.filter(r => !have.has(nrm(r.title))).filter((r, i, a) => a.findIndex(x => nrm(x.title) === nrm(r.title)) === i).slice(0, 6);
     if (!missing.length) continue;
-    box.innerHTML = `<div class="am-sub">Not in your library yet</div><div class="am-list">${missing.map(r => `<div class="am-row am-dz-row" data-action="dz-preview" data-url="${esc(r.preview)}" data-title="${esc(r.title)}"><span class="am-dz-art"><img loading="lazy" src="${esc(r.art)}" alt=""><span class="am-dz-btn">${icon(DZ.url === r.preview ? 'pause' : 'play')}</span></span><span class="am-main"><b class="ellipsis">${esc(r.title)}</b><em class="ellipsis">${esc(r.album)} · Preview</em></span>${wantBtn({ ...r, artist: name })}<button class="am-yt" data-action="yt" data-q="${esc(name + ' ' + r.title)}" aria-label="Watch on YouTube"><svg viewBox="0 0 28 20"><rect width="28" height="20" rx="5.5" fill="#ff0033"/><path d="M11.2 6v8l7-4z" fill="#fff"/></svg></button></div>`).join('')}</div>`;
+    box.innerHTML = `<div class="am-sub">Not in your library yet</div><div class="am-list">${missing.map(r => `<div class="am-row am-dz-row" data-action="dz-preview" data-url="${esc(r.preview)}" data-title="${esc(r.title)}"><span class="am-dz-art"><img loading="lazy" src="${esc(r.art)}" alt=""><span class="am-dz-btn">${icon(DZ.url === r.preview ? 'pause' : 'play')}</span></span><span class="am-main"><b class="ellipsis">${esc(r.title)}</b><em class="ellipsis">${esc(r.album)} · Preview</em></span>${wantBtn({ ...r, artist: name })}</div>`).join('')}</div>`;
   }
 }
 const DZ = { el: null, url: '', resume: false };
@@ -4859,11 +4860,11 @@ function dcRow(r) {
   return `<div class="dc-row${have ? '' : ' am-dz-row'}" ${have || !r.preview ? '' : `data-action="dz-preview" data-url="${esc(r.preview)}"`}>
     <span class="am-dz-art dc-art"><img loading="lazy" src="${esc(r.art)}" alt="">${have || !r.preview ? '' : `<span class="am-dz-btn">${icon(DZ.url === r.preview ? 'pause' : 'play')}</span>`}</span>
     <span class="dc-main"><b class="ellipsis">${esc(r.title)}</b><em class="ellipsis">${esc(r.artist)}${r.album ? ' · ' + esc(r.album) : ''}</em></span>
-    ${have ? '<span class="dc-have">In library</span>' : `${wantBtn(r)}<button class="am-yt" data-action="yt" data-q="${esc(r.artist + ' ' + r.title)}" aria-label="Watch on YouTube"><svg viewBox="0 0 28 20"><rect width="28" height="20" rx="5.5" fill="#ff0033"/><path d="M11.2 6v8l7-4z" fill="#fff"/></svg></button>`}</div>`;
+    ${have ? '<span class="dc-have">In library</span>' : `${wantBtn(r)}`}</div>`;
 }
 function dcCard(r) {
   return `<div class="dc-card am-dz-row" data-action="dz-preview" data-url="${esc(r.preview)}"><span class="am-dz-art dc-cover"><img loading="lazy" src="${esc(r.art).replace('/250x250-', '/500x500-')}" alt=""><span class="am-dz-btn">${icon(DZ.url === r.preview ? 'pause' : 'play')}</span></span>
-    <div class="dc-card-t"><span class="dc-main"><b class="ellipsis">${esc(r.title)}</b><em class="ellipsis">${esc(r.artist)}</em></span>${wantBtn(r)}<button class="am-yt" data-action="yt" data-q="${esc(r.artist + ' ' + r.title)}" aria-label="Watch on YouTube"><svg viewBox="0 0 28 20"><rect width="28" height="20" rx="5.5" fill="#ff0033"/><path d="M11.2 6v8l7-4z" fill="#fff"/></svg></button></div></div>`;
+    <div class="dc-card-t"><span class="dc-main"><b class="ellipsis">${esc(r.title)}</b><em class="ellipsis">${esc(r.artist)}</em></span>${wantBtn(r)}</div></div>`;
 }
 async function dzArtistId(name) {
   DC.aid = DC.aid || new Map(); if (DC.aid.has(name)) return DC.aid.get(name);
