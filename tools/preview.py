@@ -4,7 +4,10 @@
 import os, sys, re, json, subprocess, numpy as np, soundfile as sf
 sys.path.insert(0, 'tools'); from director import direct
 REF = ("I have always believed that the quiet ones are the most dangerous. They watch, they listen, and they wait. "
-       "When they finally speak, everyone in the room leans in.")
+       "When they finally speak, everyone in the room leans in. Why does that work? Because attention is a kind of power. "
+       "Most people give theirs away for free. They talk to fill the silence, and they explain themselves before anyone asks. "
+       "But the patient ones keep something back. They let a pause do the work. And when the moment comes, they say exactly one thing, "
+       "and it lands. That is the difference between being heard and being remembered.")
 if sys.argv[1] == 'warm':
     from kokoro import KPipeline; kp = KPipeline(lang_code='a')
     r = np.concatenate([x.numpy() for _, _, x in kp(REF, voice='am_onyx', speed=.92)]); sf.write('/tmp/ref.wav', r, 24000)
@@ -181,6 +184,17 @@ def final_drop(a, sr):
     return float(12 * np.log2(np.median(v[-max(5, len(v) * 3 // 10):]) / np.median(v)))
 def score_s2(seg, sr, heard, want):
     return score_s(profile(seg, sr)) + max(0, final_drop(seg, sr) + 2) * 1.5 + abs(heard - want) * 2
+# Preview 11: also reward the lift on the word that carries the idea (Poe's stressed words rise about 4 semitones)
+LIFT = True
+def score_s2(seg, sr, heard, want):
+    pf = profile(seg, sr)
+    sc = score_s(pf) + max(0, final_drop(seg, sr) + 2) * 1.5 + abs(heard - want) * 2
+    if LIFT and pf: sc += max(0, 3.6 - pf['peak']) * 2.0
+    return sc
+def beats(p):
+    """A short beat before the clause that carries the idea: a comma before 'and/but/so/or/yet/because' when it starts a new
+    thought (3+ words in), without touching the words themselves."""
+    return re.sub(r'(\b\w+(?:\s+[\w\'-]+){2,})\s+(and|but|so|or|yet|because)\s+(?=\w)', lambda m: m.group(1) + ', ' + m.group(2) + ' ' if not m.group(1).rstrip().endswith(',') else m.group(0), p)
 def best_sentences2(m, p, ex, cfg, temp, n, retries=4, bar=8):
     sents = [x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]
     want = [len(re.findall(r"[A-Za-z']+", x)) for x in sents]
@@ -193,10 +207,15 @@ def best_sentences2(m, p, ex, cfg, temp, n, retries=4, bar=8):
     for j in range(len(sents)):
         best = min(pool[j], key=lambda y: y[0]) if pool[j] else (99, None)
         tries = 0
-        while best[0] > bar and tries < retries and j > 0:
+        lim = 10 if want[j] <= 3 else retries
+        while best[0] > bar and tries < lim:
             tries += 1
-            a = trim(m.generate(sents[j - 1] + ' ' + sents[j], exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).numpy(), m.sr)
-            parts = split_sentences(a, m.sr, 2)
+            if j == 0:
+                a = trim(m.generate(sents[0], exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).numpy(), m.sr)
+                parts = [None, (a, len(re.findall(r"[A-Za-z']+", sents[0])))]
+            else:
+                a = trim(m.generate(sents[j - 1] + ' ' + sents[j], exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).numpy(), m.sr)
+                parts = split_sentences(a, m.sr, 2)
             if parts:
                 sc = score_s2(parts[1][0], m.sr, parts[1][1], want[j])
                 if sc < best[0]: best = (sc, parts[1][0])
@@ -221,11 +240,16 @@ def render4(m, ex, cfg, temp, n):
         w.append(np.zeros(int(m.sr * 1.3), np.float32))
     return np.concatenate(w)
 # One variant per machine, all running at the same time. Edit this list for each round.
+# name, exaggeration, cfg, temperature, takes, extra beats
 VARIANTS = [
-    ('Law 3 preview 9 - Preview 8, every sentence settles', .75, .5, .7, 6),
-    ('Law 3 preview 10 - Preview 9, a shade calmer', .72, .5, .65, 6),
+    ('Law 3 preview 11 - Preview 10 with all five upgrades', .72, .5, .65, 6, True),
+    ('Law 3 preview 11b - same, without the extra beats', .72, .5, .65, 6, False),
 ]
-name, ex, cfg, temp, n = VARIANTS[int(sys.argv[4]) if len(sys.argv) > 4 else 0]
+name, ex, cfg, temp, n, bt = VARIANTS[int(sys.argv[4]) if len(sys.argv) > 4 else 0]
+if bt: paras = [beats(p) for p in paras]; print('text with beats:', len(paras), 'paragraphs', flush=True)
 m = ChatterboxTTS.from_pretrained(device='cpu')
 m.prepare_conditionals('/tmp/ref.wav', exaggeration=ex)
-mp3(name, render4(m, ex, cfg, temp, n), m.sr, LEVEL)
+# steadier volume, and half a step lighter (same speed)
+STEADY = 'acompressor=threshold=-32dB:ratio=3.5:attack=15:release=250:knee=8,'
+UP = 2 ** (0.5 / 12)
+mp3(name, render4(m, ex, cfg, temp, n), m.sr, f'asetrate={m.sr}*{UP:.5f},aresample={m.sr},atempo={1 / UP:.5f},' + STEADY)
