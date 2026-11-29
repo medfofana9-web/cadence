@@ -3717,12 +3717,13 @@ async function pdfChapters(buf) {
       marks = heads; for (const m of marks) pages[m.at][m.line] = { ...pages[m.at][m.line], head: true };
     } else { marks = []; for (let i = 0; i < pages.length; i += 8) marks.push({ at: i, title: '' }); }
   }
-  const skip = /^(contents|table of contents|copyright|index|bibliography|references|transliteration|publisher)/i;
+  const skip = /^(list of contents|contents|table of contents|copyright|index|bibliography|references|transliteration|publisher)\b/i;
   const out = [];
   marks.forEach((m, i) => {
     const end = marks[i + 1]?.at ?? pages.length, paras = [];
     const nx = marks[i + 1];
     for (let p = m.at; p < (nx?.line !== undefined ? nx.at + 1 : end); p++) { const ls = pages[p].filter((l, li) => !junk(l) && !l.head && (m.line === undefined || p > m.at || li > m.line) && (nx?.line === undefined || p < nx.at || li < nx.first)); const ps = paraOf(ls); if (paras.length && ps.length && !/[.!?:"”]$/.test(paras[paras.length - 1]) && /^[a-z]/.test(ps[0])) paras[paras.length - 1] += ' ' + ps.shift(); paras.push(...ps); }
+    for (let k = paras.length - 1; k >= 0; k--) if (/(\.\s?){6,}|…{2,}/.test(paras[k])) paras.splice(k, 1);
     for (let k = 0; k < paras.length; k++) paras[k] = paras[k].replace(/\s+([,.;:!?’”)])/g, '$1').replace(/([(“‘])\s+/g, '$1').replace(/\s{2,}/g, ' ').trim();
     if (m.title && paras[0]) { const t0 = m.title.toLowerCase(); let p0 = paras[0]; while (p0.toLowerCase().startsWith(t0)) p0 = p0.slice(t0.length).replace(/^[\s"“'(>:.\-–—]+/, ''); paras[0] = p0; if (!p0) paras.shift(); }
     const words = paras.join(' ').split(' ').length;
@@ -3850,11 +3851,11 @@ async function readQueued(id, buf, play = false) {
   const isPdf = /\.pdf$/i.test(b.file || ''); if (!isPdf && !/\.epub$/i.test(b.file || '')) return toast('Reading before narration works for EPUB and PDF books');
   toast('Opening the book…');
   try {
-    let chs = isPdf ? await kv.get('pdfch2-' + b.id, null) : null;
+    let chs = isPdf ? await kv.get('pdfch3-' + b.id, null) : null;
     if (!chs) {
       if (!buf) { const url = await cloud.fileUrl(b.path, b.r2); if (!url) throw Error('no link'); buf = await (await fetch(url)).arrayBuffer(); }
       if (isPdf) toast('Getting the book ready…');
-      chs = isPdf ? await pdfChapters(buf) : await epubChapters(buf); if (isPdf && chs.length) kv.set('pdfch2-' + b.id, chs);
+      chs = isPdf ? await pdfChapters(buf) : await epubChapters(buf); if (isPdf && chs.length) kv.set('pdfch3-' + b.id, chs);
     }
     if (!chs.length) return toast('Couldn’t find the text in this book');
     const title = b.name.replace(/\s*\(.*$/, ''), list = chs.map((c, i) => ({ id: `${b.id}:${i}`, title: c.title, album: title, artist: '', read: c.read, art: b.cover }));
