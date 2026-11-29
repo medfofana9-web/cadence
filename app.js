@@ -2937,7 +2937,9 @@ async function autoOfflineNow(manual = false) {
     const ranked = all.slice().sort((a, b) => (b.plays || 0) - (a.plays || 0) || (b.addedAt || 0) - (a.addedAt || 0));
     const top = o.top < 0 ? ranked : o.top ? ranked.filter(t => t.plays > 0).slice(0, o.top) : [];
     const upnext = o.upnext ? P.queue.slice(P.idx + 1, P.idx + 11).map(id => T(id)).filter(t => t && t.cloud) : [];
-    const want = [...new Set([...upnext, ...(o.liked ? all.filter(t => t.liked) : []), ...top])].filter(t => !isOff(t));
+    // audiobooks you're in the middle of: the chapter you're on and the next three
+    const bk = o.books ? [...books().keys()].flatMap(k => { const sp = bookSpot(k); return sp?.started && !sp.finished ? bookChapters(k).slice(sp.i, sp.i + 4).filter(t => t.cloud) : []; }) : [];
+    const want = [...new Set([...upnext, ...bk, ...(o.liked ? all.filter(t => t.liked) : []), ...top])].filter(t => !isOff(t));
     const cap = o.limitGB ? o.limitGB * 1e9 : Infinity;
     let used = all.filter(isOff).reduce((x, t) => x + (t.size || (t.duration || 200) * 24000), 0);
     let n = 0, fails = 0, i = 0;
@@ -4026,6 +4028,11 @@ async function podDownload(id) {
 /** The iPhone app keeps the newest episode of every show you follow ready for no-signal listening. */
 async function podAutoSave() {
   if (!NATIVE || !navigator.onLine || offSet().podcasts === false) return;
+  // episodes you're partway through come first, so you can finish them anywhere
+  for (const [id, p] of Object.entries(S.pod.prog)) {
+    const ep = S.ext.get(id); if (!ep || ep.kind !== 'episode' || ep.path || p.done || p.t < 5 || !ep.url) continue;
+    try { const x = await NATIVE.download({ url: ep.url, name: 'pod-' + ep.id.slice(4) + '.' + (ep.fileExt || 'mp3') }); saveExt({ ...ep, path: x.path }); } catch {}
+  }
   for (const s of S.pod.subs) {
     const r = await pods.episodes(s.id).catch(() => null); const ep = r?.episodes?.[0]; if (!ep || S.ext.get(ep.id)?.path || S.pod.prog[ep.id]?.done) continue;
     try { const x = await NATIVE.download({ url: ep.url, name: 'pod-' + ep.id.slice(4) + '.' + ep.fileExt }); saveExt({ ...ep, ...(S.ext.get(ep.id) || {}), path: x.path }); } catch {}
@@ -5243,7 +5250,7 @@ VIEWS.cleanup = () => {
 /* =====================================================================
    Offline: what stays on this phone
    ===================================================================== */
-const OFF_DEF = { top: -1, liked: true, upnext: true, podcasts: true, quran: true, limitGB: 0, wifiOnly: true };
+const OFF_DEF = { books: true, top: -1, liked: true, upnext: true, podcasts: true, quran: true, limitGB: 0, wifiOnly: true };
 const offSet = () => ({ ...OFF_DEF, ...(S.settings.offline || {}) });
 async function setOff(k, v) { S.settings.offline = { ...offSet(), [k]: v }; await saveSettings(); render(); setTimeout(autoOffline, 800); }
 const onWifi = () => { const c = navigator.connection; if (!c || !c.type) return true; return c.type === 'wifi' || c.type === 'ethernet'; };
@@ -5272,7 +5279,8 @@ VIEWS.offline = () => {
       <div class="set-row"><div class="lbl"><b>Songs</b><span>${o.top < 0 ? 'Your whole library, most played first' : 'Your most played, kept fresh'}</span></div>${pick('top', [-1, 250, 100, 0], v => v < 0 ? 'All' : v ? 'Top ' + v : 'None')}</div>
       ${tg('liked', 'Liked Songs', 'Every song you like')}
       ${tg('upnext', 'Up next', 'The next songs in your queue, saved ahead')}
-      ${tg('podcasts', 'Podcasts', 'The newest episode of each show you follow')}
+      ${tg('books', 'Audiobooks', 'The chapter you’re on and the next three, for every book you’re reading')}
+      ${tg('podcasts', 'Podcasts', 'Episodes you’re partway through, and the newest from each show you follow')}
       ${tg('quran', 'Quran', 'The last 3 surahs you listened to')}
     </div>
     <div class="settings-group">
