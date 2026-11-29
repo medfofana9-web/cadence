@@ -4101,9 +4101,22 @@ function storyOwned(x) {
 function storyTile(x) {
   const o = storyOwned(x);
   if (o?.kind === 'book') return bookTile([o.k, o.ch]);
-  if (o?.kind === 'queue' && o.b.status !== 'done') return queueTile(o.b);
+  if (o?.kind === 'queue' && o.b.status !== 'done') { if (!o.b.cover) { o.b.cover = storyCover(x); o.b.at = Date.now(); kv.set('bookQueue', S.bookQueue); queueStatePush(); } return queueTile(o.b); }
   return `<div class="bt"><div class="bt-art"><div class="bt-cover" data-action="story-get" data-id="${x.id}" role="button"><div class="book-cover big st-cover" style="background:${x.c};color:${x.f}"><span class="st-ar" dir="rtl" lang="ar">${esc(x.ar)}</span><span class="st-t">${esc(x.t)}</span><span class="st-a">${esc(x.a)}</span></div></div><button class="bt-badge bt-play st-get" data-action="story-get" data-id="${x.id}" aria-label="Add">${icon('plus')}</button></div>
     <div class="bt-t ellipsis">${esc(x.t)}</div><div class="bt-s ellipsis">${esc(x.a)} · Free</div></div>`;
+}
+/** A plain book cover in the shelf's colors, so a story book looks like itself everywhere once added. */
+function storyCover(x) {
+  const c = document.createElement('canvas'); c.width = 400; c.height = 600; const g = c.getContext('2d');
+  g.fillStyle = x.c; g.fillRect(0, 0, 400, 600); g.fillStyle = x.f; g.textBaseline = 'alphabetic';
+  g.textAlign = 'right'; g.font = '44px "Geeza Pro","Noto Naskh Arabic","Amiri",serif'; g.fillText(x.ar, 370, 90);
+  g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = '700 38px -apple-system,system-ui,sans-serif';
+  const words = x.t.split(' '), lines = []; let ln = '';
+  for (const w of words) { const t = ln ? ln + ' ' + w : w; if (g.measureText(t).width > 330 && ln) { lines.push(ln); ln = w; } else ln = t; }
+  lines.push(ln); let y = 600 - 70 - (lines.length - 1) * 46;
+  for (const l of lines) { g.fillText(l, 32, y); y += 46; }
+  g.fillStyle = x.f; g.font = '24px -apple-system,system-ui,sans-serif'; g.fillText(x.a, 32, 560);
+  return c.toDataURL('image/jpeg', .85);
 }
 function storiesShelf() {
   return `<section class="section st-shelf"><div class="section-head"><div><h2>Islamic Stories</h2><div class="section-sub">The prophets, the Quran’s stories, the Seerah and the Companions</div></div></div><div class="shelf st-row">${STORIES.map(storyTile).join('')}</div></section>`;
@@ -4160,7 +4173,7 @@ VIEWS.books = () => {
   const f = S.bookFilter || 'all';
   const bq = fold(S.bookQ || ''), sortBy = S.bookSort || 'recent';
   const list = all.filter(([, ch]) => !bq || fold(`${ch[0].album} ${ch[0].artist}`).includes(bq)).sort((a, b) => sortBy === 'title' ? (a[1][0].album || '').localeCompare(b[1][0].album || '') : sortBy === 'author' ? (a[1][0].artist || '').localeCompare(b[1][0].artist || '') : (b[2]?.at || b[1][0].addedAt || 0) - (a[2]?.at || a[1][0].addedAt || 0)).filter(([, ch, sp]) => f === 'all' || (f === 'listening' && sp?.started && !sp.finished) || (f === 'finished' && sp?.finished) || (f === 'narrating' && narratingFor(ch[0].album)));
-  const tiles = [...(f === 'all' || f === 'narrating' ? pending.map(queueTile) : []), ...list.map(([k, ch]) => bookTile([k, ch]))];
+  const tiles = [...(f === 'all' || f === 'narrating' ? pending.filter(b => f !== 'all' || !b.story).map(queueTile) : []), ...list.map(([k, ch]) => bookTile([k, ch]))];
   const chips = [['all', 'All'], ['listening', 'Listening'], ['narrating', 'Narrating'], ['finished', 'Finished']].map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-action="book-filter" data-f="${k}">${l}</button>`).join('');
   const lead = pick ? pick[1][pick[2].i] || pick[1][0] : null, bg = lead ? artOf(lead, 'full') : vGoing?.[0].cover;
   return `<section class="bk-hero">${bg ? `<div class="bk-hero-bg"><img src="${bg}" alt=""></div>` : ''}<div class="bk-hero-in">
