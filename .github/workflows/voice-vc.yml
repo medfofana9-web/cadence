@@ -1,9 +1,9 @@
-name: Voice narrators (private text)
+name: Voice conversion (private audio)
 # The book text never goes into this public repo in readable form. This job makes a one-time key pair, publishes only
 # the public half, waits for the text encrypted to that key, renders, and returns the audio encrypted to the owner's key.
 on:
   push:
-    branches: [voice-preview2]
+    branches: [voice-vc]
 permissions:
   contents: write
 jobs:
@@ -12,8 +12,8 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      matrix: { v: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19] }      # one slice of the chapter per machine
-    env: { V: "${{ matrix.v }}", CHUNK_VOICE: af_heart }
+      matrix: { v: [0] }
+    env: { V: "${{ matrix.v }}", K: vc }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,23 +30,21 @@ jobs:
           python -c 'import chatterbox, kokoro, faster_whisper' 2>/dev/null && exit 0
           pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
           pip install -q chatterbox-tts kokoro soundfile faster-whisper librosa
-      - name: Warm models
-        run: python tools/preview.py warm
       - name: One-time key, wait for encrypted text
         run: |
           umask 077; openssl genrsa -out /tmp/run.key 3072 2>/dev/null; openssl rsa -in /tmp/run.key -pubout -out run.pub 2>/dev/null
           git config user.name fof-bot; git config user.email bot@users.noreply.github.com
-          git fetch -q origin; git checkout -q --orphan vf-key-$V; git rm -rfq . >/dev/null; git add run.pub; git commit -qm "run key $GITHUB_RUN_ID"; git push -qf origin vf-key-$V
-          git checkout -q -f voice-preview2
+          git fetch -q origin; git checkout -q --orphan vc-key-$V; git rm -rfq . >/dev/null; git add run.pub; git commit -qm "run key $GITHUB_RUN_ID"; git push -qf origin vc-key-$V
+          git checkout -q -f voice-vc
           for i in $(seq 1 120); do
-            if git fetch -q origin vf-in-$V 2>/dev/null && git show FETCH_HEAD:key.enc > /tmp/key.enc 2>/dev/null && git show FETCH_HEAD:text.enc > /tmp/text.enc 2>/dev/null && git show FETCH_HEAD:run.txt 2>/dev/null | grep -qx "$GITHUB_RUN_ID"; then break; fi
+            if git fetch -q origin vc-in-$V 2>/dev/null && git show FETCH_HEAD:key.enc > /tmp/key.enc 2>/dev/null && git show FETCH_HEAD:text.enc > /tmp/text.enc 2>/dev/null && git show FETCH_HEAD:run.txt 2>/dev/null | grep -qx "$GITHUB_RUN_ID"; then break; fi
             sleep 15
           done
           openssl pkeyutl -decrypt -inkey /tmp/run.key -pkeyopt rsa_padding_mode:oaep -in /tmp/key.enc -out /tmp/aes.key
           openssl enc -d -aes-256-cbc -pbkdf2 -pass file:/tmp/aes.key -in /tmp/text.enc -out /tmp/text.txt
-          echo "text received ($(wc -w < /tmp/text.txt) words)"
+          mkdir -p /tmp/in && tar -xf /tmp/text.txt -C /tmp/in && echo "audio received"
       - name: Render previews
-        run: python tools/preview.py render /tmp/text.txt out $V
+        run: python tools/vc.py /tmp/in/src.mp3 /tmp/in/tgt.mp3 out
       - name: Encrypt audio to the owner's key
         run: |
           umask 077; openssl rand -hex 32 > /tmp/out.key
@@ -55,5 +53,5 @@ jobs:
           openssl pkeyutl -encrypt -pubin -inkey tools/me.pub -pkeyopt rsa_padding_mode:oaep -in /tmp/out.key -out audio.key.enc
       - name: Return encrypted audio
         run: |
-          mv audio.enc audio.key.enc /tmp/; git checkout -q --orphan vf-out-$V; git rm -rfq . >/dev/null; mv /tmp/audio.enc /tmp/audio.key.enc .
-          git add audio.enc audio.key.enc; git commit -qm "encrypted preview $GITHUB_RUN_ID"; git push -qf origin vf-out-$V
+          mv audio.enc audio.key.enc /tmp/; git checkout -q --orphan vc-out-$V; git rm -rfq . >/dev/null; mv /tmp/audio.enc /tmp/audio.key.enc .
+          git add audio.enc audio.key.enc; git commit -qm "encrypted preview $GITHUB_RUN_ID"; git push -qf origin vc-out-$V
