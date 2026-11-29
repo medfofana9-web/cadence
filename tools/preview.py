@@ -11,6 +11,8 @@ REF = ("I have always believed that the quiet ones are the most dangerous. They 
 if sys.argv[1] == 'warm':
     from kokoro import KPipeline; kp = KPipeline(lang_code='a')
     r = np.concatenate([x.numpy() for _, _, x in kp(REF, voice='am_onyx', speed=.92)]); sf.write('/tmp/ref.wav', r, 24000)
+    for vc in ('af_heart', 'af_bella', 'bf_emma'):  # female narrators: Kokoro's own voices, read in the same style
+        r = np.concatenate([x.numpy() for _, _, x in KPipeline(lang_code='b' if vc.startswith('b') else 'a')(REF, voice=vc, speed=.92)]); sf.write(f'/tmp/ref_{vc}.wav', r, 24000)
     from chatterbox.tts import ChatterboxTTS; ChatterboxTTS.from_pretrained(device='cpu')
     from faster_whisper import WhisperModel; WhisperModel('base.en', device='cpu', compute_type='int8'); sys.exit()
 text, out = open(sys.argv[2]).read(), sys.argv[3]; os.makedirs(out, exist_ok=True)
@@ -263,6 +265,16 @@ if text.startswith('#CHUNK'):
         w[-1] = np.zeros(int(m.sr * (1.0 if len(p.split()) <= 6 else 1.2)), np.float32)
         print(f'  paragraph {pi + 1}/{len(paras2)} done', flush=True)
     sf.write(f'{out}/chunk.wav', np.concatenate(w), m.sr); print('chunk done', flush=True); sys.exit()
+# ---- Narrator comparison on another chapter: same Preview 11b reading, different voices ----
+NARRATORS = [('Law 4 preview - Female, American warm (from Kokoro Heart)', 'af_heart'), ('Law 4 preview - Female, American bright (from Kokoro Bella)', 'af_bella'),
+             ('Law 4 preview - Female, British (from Kokoro Emma)', 'bf_emma'), ('Law 4 preview - Male, Preview 11b voice', None)]
+if os.environ.get('NARRATOR_SET'):
+    LIFT = True
+    nm, vc = NARRATORS[int(sys.argv[4])]
+    m = ChatterboxTTS.from_pretrained(device='cpu'); m.prepare_conditionals(f'/tmp/ref_{vc}.wav' if vc else '/tmp/ref.wav', exaggeration=.72)
+    STEADY = 'acompressor=threshold=-32dB:ratio=3.5:attack=15:release=250:knee=8,'
+    UP = 2 ** (0.5 / 12) if not vc else 1.0
+    mp3(nm, render4(m, .72, .5, .65, 6), m.sr, (f'asetrate={m.sr}*{UP:.5f},aresample={m.sr},atempo={1 / UP:.5f},' if vc is None else '') + STEADY); sys.exit()
 # One variant per machine, all running at the same time. Edit this list for each round.
 # name, exaggeration, cfg, temperature, takes, extra beats
 VARIANTS = [

@@ -1,19 +1,19 @@
-name: Voice preview (private text)
+name: Voice narrators (private text)
 # The book text never goes into this public repo in readable form. This job makes a one-time key pair, publishes only
 # the public half, waits for the text encrypted to that key, renders, and returns the audio encrypted to the owner's key.
 on:
   push:
-    branches: [voice-preview]
+    branches: [voice-preview2]
 permissions:
   contents: write
 jobs:
   preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix: { v: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19] }      # one preview per machine, in parallel
-    env: { V: "${{ matrix.v }}" }
+      matrix: { v: [0,1,2,3] }      # one preview per machine, in parallel
+    env: { V: "${{ matrix.v }}", NARRATOR_SET: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,10 +36,10 @@ jobs:
         run: |
           umask 077; openssl genrsa -out /tmp/run.key 3072 2>/dev/null; openssl rsa -in /tmp/run.key -pubout -out run.pub 2>/dev/null
           git config user.name fof-bot; git config user.email bot@users.noreply.github.com
-          git fetch -q origin; git checkout -q --orphan voice-preview-key-$V; git rm -rfq . >/dev/null; git add run.pub; git commit -qm "run key $GITHUB_RUN_ID"; git push -qf origin voice-preview-key-$V
-          git checkout -q -f voice-preview
+          git fetch -q origin; git checkout -q --orphan vf-key-$V; git rm -rfq . >/dev/null; git add run.pub; git commit -qm "run key $GITHUB_RUN_ID"; git push -qf origin vf-key-$V
+          git checkout -q -f voice-preview2
           for i in $(seq 1 120); do
-            if git fetch -q origin voice-preview-in-$V 2>/dev/null && git show FETCH_HEAD:key.enc > /tmp/key.enc 2>/dev/null && git show FETCH_HEAD:text.enc > /tmp/text.enc 2>/dev/null && git show FETCH_HEAD:run.txt 2>/dev/null | grep -qx "$GITHUB_RUN_ID"; then break; fi
+            if git fetch -q origin vf-in-$V 2>/dev/null && git show FETCH_HEAD:key.enc > /tmp/key.enc 2>/dev/null && git show FETCH_HEAD:text.enc > /tmp/text.enc 2>/dev/null && git show FETCH_HEAD:run.txt 2>/dev/null | grep -qx "$GITHUB_RUN_ID"; then break; fi
             sleep 15
           done
           openssl pkeyutl -decrypt -inkey /tmp/run.key -pkeyopt rsa_padding_mode:oaep -in /tmp/key.enc -out /tmp/aes.key
@@ -55,5 +55,5 @@ jobs:
           openssl pkeyutl -encrypt -pubin -inkey tools/me.pub -pkeyopt rsa_padding_mode:oaep -in /tmp/out.key -out audio.key.enc
       - name: Return encrypted audio
         run: |
-          mv audio.enc audio.key.enc /tmp/; git checkout -q --orphan voice-preview-out-$V; git rm -rfq . >/dev/null; mv /tmp/audio.enc /tmp/audio.key.enc .
-          git add audio.enc audio.key.enc; git commit -qm "encrypted preview $GITHUB_RUN_ID"; git push -qf origin voice-preview-out-$V
+          mv audio.enc audio.key.enc /tmp/; git checkout -q --orphan vf-out-$V; git rm -rfq . >/dev/null; mv /tmp/audio.enc /tmp/audio.key.enc .
+          git add audio.enc audio.key.enc; git commit -qm "encrypted preview $GITHUB_RUN_ID"; git push -qf origin vf-out-$V
