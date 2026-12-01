@@ -1,0 +1,12 @@
+Gord Mackenzie: ref from walden_librivox walden_c01_p02_64kb.mp3
+John Greenman: ref from tom_sawyer_librivox TSawyer_03-04_twain_64kb.mp3
+Thomas A. Copeland: ref from warlord_mars_tac_librivox warlord_of_mars_02_burroughs_64kb.mp3
+Bruce Pirie: ref from mayor_casterbridge_1207_librivox mayorofcasterbridge_02_hardy_64kb.mp3
+Ralph Snelson: ref from around_world_rs_1005_librivox aroundtheworldineightydays_02_verne_64kb.mp3
+Jim Locke: ref from virginia_2008_librivox virginia_02_glasgow_64kb.mp3
+Lee Smalley: ref from storyofapatriot_1310_librivox storyofapatriot_02_sinclair_64kb.mp3
+Robert Scott: ref from three_great_virtues_rs_librivox greatvirtues_2_emerson_64kb.mp3
+Ted Delorme: ref from candide_librivox candide_01_voltaire_64kb.mp3
+Stephen Escalera: ref from wealth_nations01_se wealthofnations_01_smith_64kb.mp3
+Mark Nelson: ref from timemachine_sjm_librivox timemachine_02_wells_64kb.mp3
+Phil Benson: ref from masque_of_anarchy_pb_librivox maskofanarchy_02_shelley_64kb.mp3
