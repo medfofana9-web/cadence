@@ -43,7 +43,7 @@ if V.startswith('clone-turbo'):
     sys.path.insert(0, 'tools'); import narrate_live as N
     m = ChatterboxTurboTTS.from_pretrained(device='cpu'); m.prepare_conditionals('/tmp/clone.wav')
     t0 = time.time(); w = [np.zeros(int(m.sr * .35), np.float32)]
-    def pieces(p, maxw=60):
+    def pieces(p, maxw=int(os.environ.get('MAXW', '70'))):
         sents = [x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]; out, cur = [], []
         for x in sents:
             if cur and len(' '.join(cur + [x]).split()) > maxw: out.append(' '.join(cur)); cur = []
@@ -52,19 +52,19 @@ if V.startswith('clone-turbo'):
         return out
     for i, p in enumerate(PARAS):
         temp = {'reverent': .6, 'dramatic': .85}.get(tone(p), .75)
-        for q in pieces(respell(p)):
+        for q in pieces(respell(p).replace('Allaah', 'Allah')):
             n = len(q.split()); best = None
             for _ in range(3):
                 a = m.generate(q, temperature=temp).squeeze(0).numpy(); idx = np.where(np.abs(a) > .012)[0]; a = a[max(0, idx[0] - 700):idx[-1] + 2000] if len(idx) else a
                 spw = len(a) / m.sr / n
                 if .24 <= spw <= .55: best = a; break
                 best = a if best is None else best
-            w.append(best.astype(np.float32)); w.append(np.zeros(int(m.sr * .5), np.float32))
+            w.append(best.astype(np.float32)); w.append(np.zeros(int(m.sr * (.75 if q.rstrip().endswith(('?', '!', '"')) else .45)), np.float32))
         w[-1] = np.zeros(int(m.sr * (1.1 if tone(p) != 'reverent' else 1.3)), np.float32)
     a = np.concatenate(w); took = time.time() - t0
     print(f'TURBO audio {len(a)/m.sr:.0f}s took {took:.0f}s on CPU', flush=True)
     open(f'{OUT}/turbo-speed.txt', 'w').write(f'audio {len(a)/m.sr:.0f}s, render {took:.0f}s on 4-core CPU\n')
-    master(a, m.sr, 'E - ' + V.split(':', 1)[1] + ' (fast engine)')
+    master(a, m.sr, os.environ.get('LABEL', 'E - fast'))
     sys.exit()
 
 # expressive engine: reuse the tested reading code (takes, sentence picking by the listener model)

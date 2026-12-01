@@ -1,0 +1,54 @@
+name: Voice refs
+on:
+  push:
+    branches: [voice-refs]
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { pick: [0, 1, 2, 3, 4] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+            ${{ env.pythonLocation }}
+          key: voice-env-v1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
+      - run: pip install -q beautifulsoup4 lxml pymupdf wordfreq mutagen imageio-ffmpeg || true
+      - run: PICK=${{ matrix.pick }} SS=240 T=12 python tools/final/fetch_ref.py "Mark F. Smith" /tmp/clone.wav
+      - run: mkdir -p out && ffmpeg -y -v error -i /tmp/clone.wav -b:a 96k "out/sample ${{ matrix.pick }}.mp3"
+      - run: LABEL="Take ${{ matrix.pick }}" python tools/final/run.py "clone-turbo:Mark F. Smith"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'take-${{ matrix.pick }}', path: out }
+  check:
+    needs: render
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+            ${{ env.pythonLocation }}
+          key: voice-env-v1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: python -c 'import faster_whisper, librosa' || pip install -q faster-whisper librosa
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'take-*', path: out, merge-multiple: true }
+      - run: python tools/final/check.py
+      - run: |
+          git config user.name fof-bot; git config user.email bot@users.noreply.github.com
+          cp -r out /tmp/o; git checkout -q --orphan voice-refs-out; git rm -rfq .; cp /tmp/o/* .; git add -A; git commit -qm takes; git push -qf origin voice-refs-out
