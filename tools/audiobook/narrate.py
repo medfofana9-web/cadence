@@ -9,7 +9,16 @@ sys.path.insert(0, HERE)
 import epub_text
 
 
-def say(**k): print(json.dumps(k), flush=True)
+NOTE = os.path.expanduser('~/Music/Fof Music Books/.narrator-log.txt')   # a plain log next to the books, easy to check
+def note(m):
+    try:
+        with open(NOTE, 'a') as f: f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + str(m)[:3000] + '\n')
+    except Exception: pass
+
+
+def say(**k):
+    print(json.dumps(k), flush=True)
+    if k.get('step') not in ('progress', 'skip'): note(json.dumps(k))
 
 
 def safe(s): return re.sub(r'[\\/:*?"<>|]+', '', s).strip()[:80] or 'Untitled'
@@ -177,7 +186,14 @@ class Chatterbox:
         self.house = voice in (None, '', 'default', HOUSE)
         if self.house:   # the engine and the stretch of Mark's reading Med picked (Take 3, from Great Expectations)
             from chatterbox.tts_turbo import ChatterboxTurboTTS
-            self.m = ChatterboxTurboTTS.from_pretrained(device=dev); self.m.prepare_conditionals(house_ref())
+            try:
+                self.m = ChatterboxTurboTTS.from_pretrained(device=dev); self.m.prepare_conditionals(house_ref())
+                self.m.generate('Testing.', temperature=.75)
+            except Exception as e:
+                if dev == 'cpu': raise
+                import traceback; note(f'{dev} failed, using the CPU: ' + traceback.format_exc()[-1500:])
+                torch.load = orig if dev == 'mps' else torch.load
+                self.m = ChatterboxTurboTTS.from_pretrained(device='cpu'); self.m.prepare_conditionals(house_ref())
         else:
             from chatterbox.tts import ChatterboxTTS
             self.m = ChatterboxTTS.from_pretrained(device=dev)
@@ -325,4 +341,6 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try: note('run ' + ' '.join(sys.argv[1:])); main()
+    except BaseException as e:
+        import traceback; note('FAILED ' + traceback.format_exc()); raise
