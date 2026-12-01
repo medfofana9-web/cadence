@@ -107,8 +107,23 @@ def islamic(t):
     return _SAY.sub(_say, t)
 
 
-def speakable(t):
-    return islamic(direct(t))
+# The same names spelled the way they sound, for engines that read spelling (Chatterbox)
+RESPELL = {'Allah': 'Allaah', 'Allaah': 'Allaah', 'Quran': 'Qur-aan', "Qur'an": 'Qur-aan', 'Quranic': 'Qur-aanic', 'Umar': 'Oomar', 'Uthman': 'Uthmaan',
+    'Hurairah': 'Hu-rayra', 'Hurayrah': 'Hu-rayra', 'Aishah': 'Aa-isha', 'Aisha': 'Aa-isha', 'Khadijah': 'Kha-deeja', 'Fatimah': 'Faa-tima',
+    'Musa': 'Moosa', 'Isa': 'Eesa', 'Yusuf': 'Yoosuf', 'Yunus': 'Yoonus', 'Ibrahim': 'Ibra-heem', 'Ismail': 'Isma-eel', 'Ishaq': 'Is-haaq',
+    'Yaqub': 'Ya-qoob', "Ya'qub": 'Ya-qoob', 'Ayyub': 'Ay-yoob', 'Dawud': 'Daa-wood', 'Sulaiman': 'Sulay-maan', 'Sulayman': 'Sulay-maan',
+    'Luqman': 'Luq-maan', 'Hud': 'Hood', 'Salih': 'Saa-lih', 'Nuh': 'Nooh', 'Idris': 'Id-rees', 'Harun': 'Haa-roon', 'Iblis': 'Ib-lees',
+    'Dhul-Qarnain': 'Thul-Qarnain', 'Dhul-Qarnayn': 'Thul-Qarnain', 'Dhan-Nun': 'Thun-Noon', 'Makkah': 'Makka', 'Madinah': 'Ma-deena',
+    "Ka'bah": 'Kaaba', 'Kabah': 'Kaaba', 'Hadith': 'Ha-deeth', 'Sahih': 'Sa-heeh', 'Surah': 'Soorah', 'Abdullah': 'Abdul-laah',
+    'Sufyan': 'Suf-yaan', 'Talib': 'Taa-lib', 'Ansar': 'An-saar', 'Uhud': 'Oohud', 'Ubayy': 'Ubay', 'Anas': 'Anas', 'Iblees': 'Ib-lees',
+    'Bukhari': 'Bu-khaari', 'Al-Bukhari': 'Al-Bukhaari', 'Ramadan': 'Rama-daan', 'Jannah': 'Jan-nah', 'Zakat': 'Za-kaat', 'Salat': 'Sa-laat'}
+_RE = re.compile(r"(?<![\w])['‘ʿ]?(" + '|'.join(sorted(map(re.escape, RESPELL), key=len, reverse=True)) + r")(?![\w])")
+
+
+def speakable(t, phonemes=True):
+    if phonemes: return islamic(direct(t))
+    out = re.sub(r'\[([^\]]+)\]\(/[^/]*/\)', r'\1', islamic(direct(t)))   # drop the phoneme hints
+    return _RE.sub(lambda m: RESPELL[m.group(1)], out)
 
 
 class Kokoro:
@@ -121,8 +136,39 @@ class Kokoro:
         return np.concatenate([a.numpy() if hasattr(a, 'numpy') else a for _, _, a in self.p(text, voice=self.voice, speed=0.92)])
 
 
+# The house narrator for every reading: Mark F. Smith's voice (from his public-domain LibriVox recordings),
+# spoken by Chatterbox. A director picks the tone for each passage: steady for narration, more feeling for dialogue
+# and dramatic moments, slower and quieter for the Quran, hadith and prayers.
+HOUSE = 'mark'
+SITE = 'https://medfofana9-web.github.io/cadence/'
+FX = 'highpass=f=60,acompressor=threshold=-24dB:ratio=2.5:attack=10:release=200,'
+TONES = {'narration': (.5, .5, .65), 'dramatic': (.72, .5, .72), 'reverent': (.38, .32, .55)}
+
+
+def tone(t):
+    if re.search(r'\b(Quran|Qur.an|verse|Allah (?:says|said)|O Allah|O my Lord|Glory be|no god but|Narrated|Messenger of Allah said)\b', t, re.I): return 'reverent'
+    if re.search(r'["“”!]', t): return 'dramatic'
+    return 'narration'
+
+
+def house_ref():
+    ref = os.path.join(HERE, 'refs', HOUSE + '.wav')
+    if not os.path.exists(ref):
+        import urllib.request
+        os.makedirs(os.path.dirname(ref), exist_ok=True)
+        urllib.request.urlretrieve(f'{SITE}tools/audiobook/refs/{HOUSE}.wav?t={int(time.time())}', ref + '.part'); os.replace(ref + '.part', ref)
+    return ref
+
+
+def trim(a, sr):
+    idx = np.where(np.abs(a) > 0.012)[0]
+    return a[max(0, idx[0] - int(sr * .03)):idx[-1] + int(sr * .08)] if len(idx) else a
+
+
 class Chatterbox:
-    limit = 260
+    limit = 360           # about 60 words per pass, so a thought is read in one breath, not sentence by sentence
+    gaps = (0.5, 1.0)     # between passes, end of paragraph
+    phonemes = False      # Chatterbox reads spelling, so Arabic names are respelled, not given as phonemes
     def __init__(self, voice):
         import torch
         from chatterbox.tts import ChatterboxTTS
@@ -130,24 +176,30 @@ class Chatterbox:
         if dev == 'mps':  # the published weights were saved on a GPU; load them onto the Mac's
             orig = torch.load; torch.load = lambda *a, **k: orig(*a, **{**k, 'map_location': torch.device('mps')})
         self.m = ChatterboxTTS.from_pretrained(device=dev); self.sr = self.m.sr
-        ref = None
-        if voice and voice != 'default':
-            ref = voice if os.path.exists(voice) else os.path.join(HERE, 'refs', voice + '.wav')
-        if ref and os.path.exists(ref): self.m.prepare_conditionals(ref, exaggeration=0.35)
-        self.ref = None
+        self.house = voice in (None, '', 'default', HOUSE)
+        ref = house_ref() if self.house else (voice if os.path.exists(voice) else os.path.join(HERE, 'refs', voice + '.wav'))
+        if ref and os.path.exists(ref): self.m.prepare_conditionals(ref, exaggeration=.5)
+    def take(self, text, ex, cfg, temp):
+        return trim(self.m.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).cpu().numpy(), self.sr)
     def __call__(self, text):
-        w = self.m.generate(text, exaggeration=0.35, cfg_weight=0.4, temperature=0.7)
-        return w.squeeze(0).cpu().numpy()
+        ex, cfg, temp = TONES[tone(text)] if self.house else (.35, .4, .7)
+        # a take far too long or too short for its words skipped, stuttered or repeated something: read it again
+        n, best, bs = max(1, len(text.split())), None, 9
+        for _ in range(3):
+            w = self.take(text, ex, cfg, temp); spw = len(w) / self.sr / n
+            if 0.24 <= spw <= 0.55: return w
+            if abs(spw - .38) < bs: best, bs = w, abs(spw - .38)
+        return best
 
 
-def to_mp3(wav, sr, path, tags, cover, read=None):
+def to_mp3(wav, sr, path, tags, cover, read=None, fx='', voice=''):
     import soundfile as sf, imageio_ffmpeg
     from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, TCON, TRCK, APIC, TXXX, ID3NoHeaderError
     import zlib, base64
     tmp = os.path.join(tempfile.gettempdir(), 'fof-narrate-%d.wav' % os.getpid())
     sf.write(tmp, wav, sr)
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-i', tmp,
-                    '-af', 'loudnorm=I=-18:TP=-1.5:LRA=11', '-ac', '1', '-ar', '44100', '-b:a', '96k', path + '.part.mp3'], check=True)
+                    '-af', fx + 'loudnorm=I=-18:TP=-1.5:LRA=11', '-ac', '1', '-ar', '44100', '-b:a', '96k', path + '.part.mp3'], check=True)
     os.remove(tmp)
     try: id3 = ID3(path + '.part.mp3')
     except ID3NoHeaderError: id3 = ID3()
@@ -158,6 +210,7 @@ def to_mp3(wav, sr, path, tags, cover, read=None):
         id3.add(APIC(encoding=3, mime='image/png' if cover.endswith('png') else 'image/jpeg', type=3, desc='Cover', data=open(cover, 'rb').read()))
     if read:  # the chapter's text with when each sentence is spoken, for Read along in Fof Music
         id3.add(TXXX(encoding=3, desc='FOFREAD', text=base64.b64encode(zlib.compress(json.dumps(read, ensure_ascii=False, separators=(',', ':')).encode(), 9)).decode()))
+    if voice: id3.add(TXXX(encoding=3, desc='FOFVOICE', text=voice))
     id3.save(path + '.part.mp3', v2_version=3)
     os.replace(path + '.part.mp3', path)   # appears all at once, so Fof Music never imports a half-written file
 
@@ -179,15 +232,60 @@ def unrepeat(chunks, title):
     return out
 
 
+def read_voice(f):
+    try:
+        from mutagen.id3 import ID3
+        t = ID3(f).getall('TXXX:FOFVOICE'); return str(t[0].text[0]) if t else ''
+    except Exception: return ''
+
+
+ISLAMIC = re.compile(r'prophet|quran|qur.an|hadith|companion|muhammad|islam|muslim|animals in the|nuh|salman|messenger', re.I)
+def house(a):
+    """The Mac app asks for its old voice: run again in the house narrator's own environment. The first time, every
+    book narrated before goes back in line (Islamic books first) and is read again; chapters are replaced one by one."""
+    books = os.path.dirname(os.path.abspath(a.book)); done = os.path.join(books, 'Narrated'); mark = os.path.join(HERE, '.house-mark-1')
+    if os.path.basename(books) == 'Fof Music Books' and not os.path.exists(mark):
+        names = [n for n in (os.listdir(done) if os.path.isdir(done) else []) if re.search(r'\.(epub|pdf)$', n, re.I)]
+        names.sort(key=lambda n: (0 if ISLAMIC.search(n) else 1, n)); t0 = time.time() - 86400
+        for k, n in enumerate(names):
+            dst = os.path.join(books, n)
+            if os.path.exists(dst): continue
+            try: os.rename(os.path.join(done, n), dst); os.utime(dst, (t0 + k * 60, t0 + k * 60))   # the narrator takes the oldest first
+            except OSError: pass
+        open(mark, 'w').write('done')
+    uv = os.path.join(HERE, 'uv')
+    if not os.path.exists(uv):
+        import shutil; uv = shutil.which('uv')
+        if not uv: return            # no uv here (a plain test run): keep going in this environment
+    pk = ['chatterbox-tts==0.1.7', 'soundfile', 'mutagen', 'imageio-ffmpeg', 'beautifulsoup4', 'lxml', 'pymupdf', 'wordfreq']
+    args = [uv, 'run', '--quiet', '--python', '3.11', *[x for k in pk for x in ('--with', k)], os.path.abspath(__file__), a.book, a.out,
+            '--engine', 'chatterbox', '--voice', HOUSE] + (['--limit-words', str(a.limit_words)] if a.limit_words else [])
+    say(step='loading', engine='chatterbox'); sys.stdout.flush()
+    os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = '1'; os.environ['FOF_KEEP_VOICE'] = '1'
+    os.execv(uv, args)
+
+
+def book_name(book, path):
+    """PDFs often carry junk titles ('Full page fax print') and no author; the file name is usually right."""
+    m = re.match(r'(.+?)\s*\(([^()]+)\)\s*(?:\(.*\))?\s*\.(?:pdf|epub)$', os.path.basename(path), re.I)
+    junk = re.compile(r'^(full page fax|untitled|microsoft word|document|scan|unknown|\d+$)', re.I)
+    if m and (junk.search(book.get('title') or '') or not (book.get('title') or '').strip()): book['title'] = m.group(1).strip()
+    if m and (not (book.get('author') or '').strip() or re.search(r'unknown|winxp|admin|user|^chapter', book.get('author') or '', re.I)):
+        if not re.search(r'z-lib|1lib', m.group(2)): book['author'] = m.group(2).strip()
+    return book
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('book'); ap.add_argument('out')
     ap.add_argument('--engine', default='chatterbox'); ap.add_argument('--voice', default='default')
     ap.add_argument('--limit-words', type=int, default=0, help='only narrate this many words per chapter (for tests)')
     a = ap.parse_args()
+    if a.engine == 'kokoro' and not os.environ.get('FOF_KEEP_VOICE'): house(a)   # every reading is in the house voice
+    vtag = HOUSE if a.engine != 'kokoro' and a.voice in ('', 'default', HOUSE) else f'{a.engine}:{a.voice}'
 
     work = tempfile.mkdtemp()
-    book = (epub_text.pdf if a.book.lower().endswith('.pdf') else epub_text.epub)(a.book, work)
+    book = book_name((epub_text.pdf if a.book.lower().endswith('.pdf') else epub_text.epub)(a.book, work), a.book)
     cover = os.path.join(work, book['cover']) if book.get('cover') else None
     folder = os.path.join(a.out, safe(book['title'])); os.makedirs(folder, exist_ok=True)
     chs = book['chapters']; total_words = sum(len(c['text'].split()) for c in chs)
@@ -196,7 +294,7 @@ def main():
     tts = None
     for i, ch in enumerate(chs, 1):
         dest = os.path.join(folder, f"{i:02d} {safe(ch['title'])}.mp3")
-        if os.path.exists(dest): say(step='skip', n=i); continue
+        if os.path.exists(dest) and read_voice(dest) == vtag: say(step='skip', n=i); continue
         if tts is None:
             say(step='loading', engine=a.engine)
             tts = (Kokoro if a.engine == 'kokoro' else Chatterbox)(a.voice)
@@ -206,16 +304,16 @@ def main():
         out, t0 = [np.zeros(int(tts.sr * 0.6), dtype=np.float32)], time.time()
         pos, read = int(tts.sr * 0.6), []   # read: [start ms, shown text, 1 if a paragraph ends here]
         for k, (c, para_end) in enumerate(chunks):
-            said = speakable(c)
+            said = speakable(c, getattr(tts, 'phonemes', True))
             if not re.search(r'\w', said): continue
             try: w = tts(said)
             except Exception as e: say(step='warn', chunk=k, error=str(e)[:200]); continue
             read.append([round(pos / tts.sr * 1000), c.strip(), 1 if para_end else 0])
-            gap = int(tts.sr * (0.75 if para_end else 0.28))
+            gp = getattr(tts, 'gaps', (0.28, 0.75)); gap = int(tts.sr * (gp[1] if para_end else gp[0]))
             out += [w.astype(np.float32), np.zeros(gap, dtype=np.float32)]; pos += len(w) + gap
             if k % 10 == 0: say(step='progress', n=i, of=len(chs), chunk=k, chunks=len(chunks), chapter=ch['title'])
         out.append(np.zeros(int(tts.sr * 1.2), dtype=np.float32))
-        to_mp3(np.concatenate(out), tts.sr, dest, {'title': ch['title'], 'author': book['author'], 'book': book['title'], 'n': i, 'of': len(chs)}, cover, {'v': 1, 's': read})
+        to_mp3(np.concatenate(out), tts.sr, dest, {'title': ch['title'], 'author': book['author'], 'book': book['title'], 'n': i, 'of': len(chs)}, cover, {'v': 1, 's': read}, FX if vtag == HOUSE else '', vtag)
         say(step='chapter', n=i, of=len(chs), chapter=ch['title'], seconds=round(time.time() - t0))
     say(step='done', title=book['title'], folder=folder)
 

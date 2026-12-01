@@ -398,6 +398,7 @@ async function boot() {
   window.addEventListener('hashchange', route);
   route();
   S.bootDone = true;
+  setTimeout(() => { if (S.lastSync) cleanNarrationLeftovers().catch(e => console.warn('clean', e)); else setTimeout(() => cleanNarrationLeftovers().catch(() => {}), 90000); }, 20000);
   warmThumbs();
   updateModes();
   backfillArt();
@@ -1748,6 +1749,7 @@ async function importOne(j, known) {
   if (!t.genre && t.artist !== 'Unknown Artist') { const sib = [...S.tracks.values()].find(x => x.genre && mainArtist(x.artist) === mainArtist(t.artist)); if (sib) t.genre = sib.genre; }
   t.category = meta.categorize(t);
   if (tags.read && t.category === 'Audiobooks') t.read = tags.read;
+  if (tags.voice && t.category === 'Audiobooks') t.narrator = tags.voice;
   Object.assign(j, { title: t.title, artist: t.artist }); updateImportRow(j);
   t.duration = await meta.audioDuration(f);
   if (!t.duration && !/\.(mp3|m4a|aac|wav|flac|ogg|opus|webm)$/i.test(f.name)) throw new Error('unplayable');
@@ -1769,6 +1771,7 @@ async function importOne(j, known) {
   await db.put('audio', t.id, f);
   await setArt(t, artBlob);
   await saveTrack(t, { sync: false });
+  if (t.narrator) await replaceOlderReading(t);
   Object.assign(j, { title: t.title, artist: t.artist, art: artOf(t) });
   if (S.user) {
     j.status = 'Uploading'; updateImportRow(j);
@@ -1776,6 +1779,30 @@ async function importOne(j, known) {
   }
   j.state = 'done'; j.status = t.maybeDupOf ? 'Added · possible duplicate' : S.user ? 'Added · in your cloud' : 'Added'; updateImportRow(j);
   return t.maybeDupOf ? 'maybe' : 'ok';
+}
+/* A chapter read again in the new narrator voice replaces the older reading of the same chapter, everywhere. */
+const BOOK_ALIAS = { 'full page fax print': 'animals in the quran tell their stories' };
+const readBook = a => { const k = fold(String(a || '')).replace(/[^a-z0-9]+/g, ' ').trim(); return BOOK_ALIAS[k] || k; };
+const chKey = t => fold(String(t || '')).replace(/\.mp3$/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
+async function forgetTrack(id) {
+  const t = T(id); if (!t) return;
+  await removeLocal(id);
+  for (const p of S.playlists.values()) if (p.tracks.includes(id)) { p.tracks = p.tracks.filter(x => x !== id); savePlaylist(p); }
+  if (S.user && t.cloud) cloud.deleteTrack(id).catch(syncFailed);
+}
+async function replaceOlderReading(t) {
+  const b = readBook(t.album), c = chKey(t.title);
+  for (const x of [...S.tracks.values()]) if (x.id !== t.id && x.category === 'Audiobooks' && x.narrator !== t.narrator && readBook(x.album) === b && chKey(x.title) === c) await forgetTrack(x.id);
+}
+/** One time: take out the half-finished narration files the Mac picked up as songs, and give the Animals book its real name. */
+async function cleanNarrationLeftovers() {
+  if (!S.user || await kv.get('narrationClean1', false)) return;
+  const junk = [...S.tracks.values()].filter(t => /\.mp3\.wav$/i.test(t.file || '') || /\.mp3\.wav$/i.test(t.original?.file || ''));
+  for (const t of junk) await forgetTrack(t.id);
+  for (const t of S.tracks.values()) if (readBook(t.album) === 'animals in the quran tell their stories' && t.album !== 'Animals in the Quran Tell Their Stories') {
+    Object.assign(t, { album: 'Animals in the Quran Tell Their Stories', artist: 'Ahmad Bahjat', albumArtist: 'Ahmad Bahjat' }); await saveTrack(t);
+  }
+  await kv.set('narrationClean1', true); if (junk.length) { S.ver++; render(); }
 }
 async function uploadTrack(t, audioBlob, artBlob) {
   const where = await cloud.uploadFile('audio/' + t.id, audioBlob);
