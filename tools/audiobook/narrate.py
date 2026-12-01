@@ -297,7 +297,7 @@ def house(a):
 def book_name(book, path):
     """PDFs often carry junk titles ('Full page fax print') and no author; the file name is usually right."""
     m = re.match(r'(.+?)\s*\(([^()]+)\)\s*(?:\(.*\))?\s*\.(?:pdf|epub)$', os.path.basename(path), re.I)
-    junk = re.compile(r'^(full page fax|untitled|microsoft word|document|scan|unknown|\d+$)', re.I)
+    junk = re.compile(r'^(full page|untitled|microsoft word|document|scan|unknown|\d+$)', re.I)
     if m and (junk.search(book.get('title') or '') or not (book.get('title') or '').strip()): book['title'] = m.group(1).strip()
     if m and (not (book.get('author') or '').strip() or re.search(r'unknown|winxp|admin|user|^chapter', book.get('author') or '', re.I)):
         if not re.search(r'z-lib|1lib', m.group(2)): book['author'] = m.group(2).strip()
@@ -309,6 +309,8 @@ def main():
     ap.add_argument('book'); ap.add_argument('out')
     ap.add_argument('--engine', default='chatterbox'); ap.add_argument('--voice', default='default')
     ap.add_argument('--limit-words', type=int, default=0, help='only narrate this many words per chapter (for tests)')
+    ap.add_argument('--only', default='', help='narrate only these chapter numbers, e.g. 3,4,5 (for cloud narration)')
+    ap.add_argument('--list', action='store_true', help='print the chapters and their word counts, narrate nothing')
     a = ap.parse_args()
     if a.engine == 'kokoro' and not os.environ.get('FOF_KEEP_VOICE'): house(a)   # every reading is in the house voice
     vtag = HOUSE if a.engine != 'kokoro' and a.voice in ('', 'default', HOUSE) else f'{a.engine}:{a.voice}'
@@ -319,10 +321,13 @@ def main():
     folder = os.path.join(a.out, safe(book['title'])); os.makedirs(folder, exist_ok=True)
     chs = book['chapters']; total_words = sum(len(c['text'].split()) for c in chs)
     say(step='book', title=book['title'], author=book['author'], chapters=len(chs), words=total_words, folder=folder)
+    if a.list: print(json.dumps({'title': book['title'], 'words': [len(c['text'].split()) for c in chs]})); return
+    only = {int(x) for x in a.only.split(',') if x.strip()}
 
     tts = None
     for i, ch in enumerate(chs, 1):
         dest = os.path.join(folder, f"{i:02d} {safe(ch['title'])}.mp3")
+        if only and i not in only: continue
         if os.path.exists(dest) and read_voice(dest) == vtag: say(step='skip', n=i); continue
         if tts is None:
             say(step='loading', engine=a.engine)

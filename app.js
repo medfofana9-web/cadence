@@ -1781,7 +1781,7 @@ async function importOne(j, known) {
   return t.maybeDupOf ? 'maybe' : 'ok';
 }
 /* A chapter read again in the new narrator voice replaces the older reading of the same chapter, everywhere. */
-const BOOK_ALIAS = { 'full page fax print': 'animals in the quran tell their stories', 'full page photo print': 'the early muslim women' };
+const BOOK_ALIAS = { 'full page fax print': 'animals in the quran tell their stories', 'full page photo print': 'the early muslim women', 'stories of the prophets': 'stories of the prophets for young readers' };
 const readBook = a => { const k = fold(String(a || '')).replace(/[^a-z0-9]+/g, ' ').trim(); return BOOK_ALIAS[k] || k; };
 const chKey = t => fold(String(t || '')).replace(/\.mp3$/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
 async function forgetTrack(id) {
@@ -1792,7 +1792,7 @@ async function forgetTrack(id) {
 }
 async function replaceOlderReading(t) {
   const b = readBook(t.album), c = chKey(t.title);
-  for (const x of [...S.tracks.values()]) if (x.id !== t.id && x.category === 'Audiobooks' && x.narrator !== t.narrator && readBook(x.album) === b && chKey(x.title) === c) await forgetTrack(x.id);
+  for (const x of [...S.tracks.values()]) if (x.id !== t.id && x.category === 'Audiobooks' && readBook(x.album) === b && chKey(x.title) === c) await forgetTrack(x.id);
 }
 /** One time: take out the half-finished narration files the Mac picked up as songs, and give the Animals book its real name. */
 async function cleanNarrationLeftovers() {
