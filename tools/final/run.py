@@ -52,7 +52,7 @@ if V.startswith('clone-turbo'):
         return out
     for i, p in enumerate(PARAS):
         temp = {'reverent': .6, 'dramatic': .85}.get(tone(p), .75)
-        for q in pieces(respell(p)):
+        for q in pieces(respell(p).replace('Allaah', 'Allah')):
             n = len(q.split()); best = None
             for _ in range(3):
                 a = m.generate(q, temperature=temp).squeeze(0).numpy(); idx = np.where(np.abs(a) > .012)[0]; a = a[max(0, idx[0] - 700):idx[-1] + 2000] if len(idx) else a
