@@ -62,9 +62,53 @@ def direct(t):
     return re.sub(r'[ \t]+', ' ', t).strip()
 KINGS = {'Louis', 'Henry', 'Charles', 'Elizabeth', 'George', 'Edward', 'William', 'Richard', 'James', 'Philip', 'Frederick', 'Napoleon', 'Pope', 'Peter', 'Ivan', 'Alexander', 'Leo', 'Pius', 'Gregory', 'John', 'Mary', 'Catherine', 'Ferdinand', 'Francis'}
 
+# How Arabic and Islamic names are said: misaki/Kokoro phonemes, so the narrator says them the way a Muslim reader would
+# (e.g. Umar is OO-mar, not YOO-mer; Allah is al-LAH). Kokoro reads [word](/phonemes/) exactly as written.
+SAY = {
+    'Allah': 'əlˈɑ', 'Allaah': 'əlˈɑ', 'Muhammad': 'mʊhˈæməd', 'Quran': 'kʊɹˈɑn', "Qur'an": 'kʊɹˈɑn', 'Koran': 'kʊɹˈɑn', 'Quranic': 'kʊɹˈɑnɪk',
+    'Umar': 'ˈʊmɑɹ', 'Uthman': 'ʊθmˈɑn', 'Ali': 'ˈɑli', 'Abu': 'ˈɑbu', 'Bakr': 'bˈɑkəɹ', 'Abdullah': 'ˌɑbdʊlˈɑ', 'Abdul': 'ˈɑbdʊl',
+    'Abdur-Rahman': 'ˌɑbdʊɹɹɑhmˈɑn', 'Abbas': 'ɑbˈɑs', 'Amr': 'ˈɑmɹ', 'Hurairah': 'hʊɹˈAɹɑ', 'Hurayrah': 'hʊɹˈAɹɑ', 'Aishah': 'ɑˈiʃə',
+    'Aisha': 'ɑˈiʃə', 'Khadijah': 'kɑdˈiʤə', 'Fatimah': 'fˈɑtɪmə', 'Fatima': 'fˈɑtɪmə', 'Zaynab': 'zˈAnæb', 'Umm': 'ˈʊm', 'Hajar': 'hˈɑʤɑɹ',
+    'Aminah': 'ˈɑmɪnɑ', 'Musa': 'mˈusɑ', 'Mûsa': 'mˈusɑ', 'Isa': 'ˈisɑ', 'Yusuf': 'jˈusʊf', 'Yunus': 'jˈunʊs', 'Ibrahim': 'ˌɪbɹɑhˈim',
+    'Ismail': 'ˌɪsmɑˈil', "Isma'il": 'ˌɪsmɑˈil', 'Ishaq': 'ˌɪsˈhɑk', 'Ishaaq': 'ˌɪsˈhɑk', 'Yaqub': 'jɑkˈub', "Ya'qub": 'jɑkˈub', 'Ayyub': 'ɑjˈub',
+    'Dawud': 'dɑwˈud', 'Sulaiman': 'sˌʊlAmˈɑn', 'Sulayman': 'sˌʊlAmˈɑn', 'Luqman': 'lʊkmˈɑn', 'Hud': 'hˈud', 'Salih': 'sˈɑlɪh', 'Shuaib': 'ʃʊˈAb',
+    'Nuh': 'nˈuh', 'Idris': 'ɪdɹˈis', 'Harun': 'hɑɹˈun', 'Zakariyah': 'zˌækəɹˈijə', 'Zakariya': 'zˌækəɹˈijə', 'Yahya': 'jˈæhjɑ', 'Iblis': 'ɪblˈis',
+    'Hawwa': 'hˈɑwɑ', 'Qarun': 'kɑɹˈun', 'Dhul-Qarnain': 'ðˌʊlkɑɹnˈAn', 'Dhul-Qarnayn': 'ðˌʊlkɑɹnˈAn', 'Dhan-Nun': 'ðˌɑnnˈun', 'Dhul-Kifl': 'ðˌʊlkˈɪfl',
+    'Al-Khadir': 'ˌɑlxˈɑðɪɹ', 'Khidr': 'kˈɪðəɹ', 'Makkah': 'mˈɑkə', 'Madinah': 'mədˈinə', 'Quraysh': 'kʊɹˈAʃ', 'Quraish': 'kʊɹˈAʃ',
+    'Qurayzah': 'kʊɹˈAzɑ', 'Uhud': 'ʊhˈʊd', 'Badr': 'bˈɑdəɹ', 'Yathrib': 'jˈæθɹɪb', 'Khaybar': 'kˈAbɑɹ', "Ta'if": 'tɑˈif', 'Taif': 'tɑˈif',
+    "Ka'bah": 'kˈɑbə', 'Kaaba': 'kˈɑbə', 'Kabah': 'kˈɑbə', "Ka'b": 'kˈɑb', 'Kab': 'kˈɑb', "Sa'd": 'sˈɑd', "Sa'id": 'sɑˈid', 'Uqbah': 'ˈʊkbɑ',
+    'Utbah': 'ˈʊtbɑ', 'Ubayy': 'ʊbˈAi', 'Ubaydah': 'ʊbˈAdɑ', 'Umayr': 'ʊmˈAɹ', 'Suhayl': 'sʊhˈAl', 'Suhayb': 'sʊhˈAb', 'Anas': 'ˈænəs',
+    'Khalid': 'kˈɑlɪd', 'Khabbab': 'kəbˈɑb', 'Dharr': 'ðˈɑɹ', 'Dardaa': 'dɑɹdˈɑ', 'Musab': 'mˈʊsɑb', "Mus'ab": 'mˈʊsɑb', 'Muttalib': 'mʊtˈɑlɪb',
+    'Hashim': 'hˈɑʃɪm', 'Shayatin': 'ʃˌAɑtˈin', 'Hudhayfah': 'hʊðˈAfɑ', 'Thamud': 'θɑmˈud', 'Ghatafan': 'ɡɑtɑfˈɑn', "Rabi'ah": 'ɹɑbˈiɑ',
+    'Musaylamah': 'mˌʊsAlˈɑmɑ', 'Sufyan': 'sʊfjˈɑn', 'Talib': 'tˈɑlɪb', 'Talhah': 'tˈɑlhɑ', 'Malik': 'mˈɑlɪk', 'Ansar': 'ɑnsˈɑɹ',
+    'Muhajirun': 'mʊhˌɑʤɪɹˈun', 'Thumamah': 'θʊmˈɑmɑ', 'Wahb': 'wˈɑhb', 'Hatim': 'hˈɑtɪm', 'Abraha': 'ˈɑbɹɑhɑ', 'Bukhari': 'bʊkˈɑɹi',
+    'Al-Bukhari': 'ˌɑlbʊkˈɑɹi', 'Khattab': 'kɑtˈɑb', 'al-Khattab': 'ˌɑlkɑtˈɑb', 'Sahih': 'sɑhˈih', 'Hadith': 'hɑdˈiθ', 'Ayat': 'ɑjˈæt',
+    'Surah': 'sˈuɹɑ', 'Salat': 'sɑlˈɑt', 'Zakat': 'zɑkˈæt', 'Ramadan': 'ɹˌɑmɑdˈɑn', 'Jannah': 'ʤˈænnɑ', 'Jahannam': 'ʤɑhˈænnəm',
+    'Insha\'Allah': 'ˌɪnʃɑəlˈɑ', 'Alhamdulillah': 'ˌɑlhæmdʊlɪlˈɑ', 'Bismillah': 'bˌɪsmɪlˈɑ', 'Ibn': 'ˈɪbn', 'Bint': 'bˈɪnt',
+}
+_SAY = re.compile(r"(?<![\w\[])['‘ʿ]?(" + '|'.join(sorted(map(re.escape, SAY), key=len, reverse=True)) + r")(['’]s)?(?![\w\]])")
+def _say(m):
+    ph = SAY[m.group(1)]
+    if m.group(2): return f'[{m.group(1)}{m.group(2)}](/{ph}{"s" if ph[-1] in "ptkfθ" else "z"}/)'
+    return f'[{m.group(1)}](/{ph}/)'
+HONOR = re.compile(r'\s*(?:ﷺ|\((?:pbuh|PBUH|p\.b\.u\.h\.?|saw|SAW|s\.a\.w\.?|saws|SAWS|AS|as)\))')
+def islamic(t):
+    t = HONOR.sub(', peace be upon him,', t)
+    t = re.sub(r'[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF][\u0600-\u06FF\u0750-\u077F\uFB50-\uFEFF\s"\u200f.,:!\u061F\u060C-]*', ' ', t)  # Arabic script: not read aloud
+    t = re.sub(r'\(\s*\)', '', t)
+    t = re.sub(r'\s*\((?:RA|ra|r\.a\.?)\)', ', may Allah be pleased with him,', t)
+    def ref(m):
+        ch, a, b = int(m.group(1)), int(m.group(2)), m.group(3)
+        return f' (Quran, chapter {words(ch)}, verse{"s" if b else ""} {words(a)}{" to " + words(int(b)) if b else ""})'
+    t = re.sub(r'\s*\(\s*(?:Ch\.?|Chapter|Surah|Quran|Qur\'an)?\s*(\d{1,3}):(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*(?:Quran|Qur\'an)?\s*\)', ref, t)
+    t = re.sub(r'^\s*Page \d+\.?\s*$', '', t)
+    t = re.sub(r'\[(?:Islamic Server Home|Reference Materials|Glossary|Other Islamic Sites|Email MSA-USC)\]', '', t)
+    t = re.sub(r",\s*,", ',', t)
+    return _SAY.sub(_say, t)
+
 
 def speakable(t):
-    return direct(t)
+    return islamic(direct(t))
 
 
 class Kokoro:
@@ -100,7 +144,7 @@ def to_mp3(wav, sr, path, tags, cover, read=None):
     import soundfile as sf, imageio_ffmpeg
     from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, TCON, TRCK, APIC, TXXX, ID3NoHeaderError
     import zlib, base64
-    tmp = path + '.wav'
+    tmp = os.path.join(tempfile.gettempdir(), 'fof-narrate-%d.wav' % os.getpid())
     sf.write(tmp, wav, sr)
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-i', tmp,
                     '-af', 'loudnorm=I=-18:TP=-1.5:LRA=11', '-ac', '1', '-ar', '44100', '-b:a', '96k', path + '.part.mp3'], check=True)
