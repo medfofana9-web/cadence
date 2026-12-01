@@ -13,7 +13,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: |
           mkdir -p s
-          for R in "Bob Neufeld" "Mark F. Smith" "Kevin Green" "ChipDoc" "Peter Yearsley" "Phil Chenevert" "David Clarke" "Mark Nelson" "Tom Weiss" "Don W. Jenkins"; do
+          for R in "Gord Mackenzie" "John Greenman" "Thomas A. Copeland" "Bruce Pirie" "Kirk Hanley" "Ralph Snelson" "Jim Locke" "Jud Jones" "Lee Smalley" "Bill Mosley" "Charles Bice" "Robert Scott" "Kevin O'Coin" "Ted Delorme" "Stephen Escalera" "Mark Nelson" "Rafe Ball" "Dale Grothmann" "Lloyd Davis" "Phil Benson"; do rm -f /tmp/r.wav;
             timeout 240 python3 tools/final/fetch_ref.py "$R" "/tmp/r.wav" > /tmp/log.txt 2>&1 && ffmpeg -y -v error -i /tmp/r.wav -b:a 128k "s/$R.mp3" && grep "ref from" /tmp/log.txt | sed "s/^/$R: /" >> s/sources.txt || { echo "$R failed"; tail -3 /tmp/log.txt; }
           done
           ls -la s; cat s/sources.txt
