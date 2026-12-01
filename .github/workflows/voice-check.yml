@@ -1,0 +1,32 @@
+name: Voice check
+on:
+  push:
+    branches: [voice-check]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+            ${{ env.pythonLocation }}
+          key: voice-env-v1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: python -c 'import faster_whisper, librosa' || pip install -q faster-whisper librosa
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p out
+          for r in $(cat tools/final/runs.txt); do gh run download $r -R ${{ github.repository }} -D /tmp/dl-$r || true; done
+          find /tmp/dl-* -type f -name '*.mp3' -exec cp {} out/ \; ; find /tmp/dl-* -name 'turbo-speed.txt' -exec cp {} out/ \; ; ls -la out
+      - run: python tools/final/check.py
+      - run: |
+          git config user.name fof-bot; git config user.email bot@users.noreply.github.com
+          cp -r out /tmp/o; git checkout -q --orphan voice-check-out; git rm -rfq .; cp /tmp/o/* .; git add -A; git commit -qm check; git push -qf origin voice-check-out
