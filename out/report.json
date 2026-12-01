@@ -1,0 +1,131 @@
+{
+ "D - Mark F. Smith (his real voice sample).mp3": {
+  "seconds": 20.0,
+  "wpm": 162,
+  "word_errors_pct": 111.1,
+  "differences": [
+   [
+    "replace",
+    "yunus",
+    "for otherwise i shall keep on piling fact upon fact on you until your reason breaks down under them"
+   ],
+   [
+    "replace",
+    "the whale long ago in the city of nineveh allah sent the prophet yunus peace",
+    "acknowledges me to"
+   ],
+   [
+    "replace",
+    "upon him",
+    "right now mr jabez wilson here has been good enough"
+   ],
+   [
+    "replace",
+    "his people back",
+    "upon me this morning and"
+   ],
+   [
+    "replace",
+    "the truth he spoke",
+    "begin a narrative which promises"
+   ],
+   [
+    "replace",
+    "them for years they laughed at him and they turned away so yunus left the city in anger before allah had given him permission to go he boarded a ship that night out at sea the sky turned black and the waves rose like walls someone on this ship has done wrong the sailors cried cast lots and let the sea take him three times they cast the lots three times the name was yunus he was thrown into the dark water and a great whale swallowed him whole in the belly",
+    "be one"
+   ],
+   [
+    "replace",
+    "whale in darkness upon darkness yunus called out there is no god but you glory be to you truly i have been among the wrongdoers and allah heard him the quran tells us in chapter twenty one verses eighty seven to eighty eight that he answered his call and saved him from his distress and that allah says is how he saves the believers",
+    "most singular"
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.12,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 14.7,
+  "heard": "For otherwise I shall keep on piling fact upon fact on you until your reason breaks down under them and acknowledges me to be right. Now Mr. Jabez Wilson here has been good enough to call upon me this morning, and to begin a narrative which promises to be one of the most singular."
+ },
+ "D - Mark F. Smith.mp3": {
+  "seconds": 82.3,
+  "wpm": 133,
+  "word_errors_pct": 3.2,
+  "differences": [
+   [
+    "delete",
+    "twenty one",
+    ""
+   ],
+   [
+    "delete",
+    "eighty seven",
+    ""
+   ],
+   [
+    "delete",
+    "eighty eight",
+    ""
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.36,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 14.6,
+  "heard": "Yunus and the Whale Long ago in the city of Nineveh, Allah sent the Prophet Yunus, peace be upon him, to call his people back to the truth. He spoke to them for years. They laughed at him and they turned away. So Yunus left the city in anger before Allah had given him permission to go. He boarded a ship that night. Out at sea the sky turned black and the waves rose like walls. Someone on this ship has done wrong, the sailors cried. Cast lots and let the sea take him. Three times they cast the lots. Three times the name was Yunus. He was thrown into the dark water and a great whale swallowed him whole. In the belly of the whale, in darkness upon darkness, Yunus called out, There is no God but you. Glory be to you. Truly I have been among the wrongdoers. And Allah heard him. The Quran tells us in chapter 21, verses 87 to 88, that he answered his call and saved him from his distress. And that, Allah says, is how he saves the believers."
+ },
+ "E - Mark F. Smith (fast engine).mp3": {
+  "seconds": 78.6,
+  "wpm": 140,
+  "word_errors_pct": 5.8,
+  "differences": [
+   [
+    "replace",
+    "allah",
+    "hadon"
+   ],
+   [
+    "replace",
+    "allah",
+    "hehan"
+   ],
+   [
+    "replace",
+    "this",
+    "the"
+   ],
+   [
+    "replace",
+    "allah",
+    "heha"
+   ],
+   [
+    "delete",
+    "twenty one",
+    ""
+   ],
+   [
+    "delete",
+    "eighty seven",
+    ""
+   ],
+   [
+    "delete",
+    "eighty eight",
+    ""
+   ],
+   [
+    "replace",
+    "allah",
+    "heha"
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.36,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 14.2,
+  "heard": "Yunus and the Whale. Long ago, in the city of Nineveh, Hadon sent the prophet Yunus, peace be upon him, to call his people back to the truth. He spoke to them for years. They laughed at him and they turned away. So Yunus left the city in anger, before Hehan had given him permission to go. He boarded a ship that night. Out at sea, the sky turned black and the waves rose like walls. Someone on the ship has done wrong, the sailors cried, cast lots and let the sea take him. Three times they cast the lots, three times the name was Yunus. He was thrown into the dark water, and a great whale swallowed him whole. In the belly of the whale, in darkness upon darkness, Yunus called out, There is no God but you, glory be to you, truly I have been among the wrongdoers. And Heha heard him. The Quran tells us in chapter 21 verses 87 to 88 that he answered his call and saved him from his distress. And that, Heha says, is how he saves the believers."
+ }
+}
