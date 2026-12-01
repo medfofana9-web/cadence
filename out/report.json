@@ -1,0 +1,352 @@
+{
+ "Take 0.mp3": {
+  "seconds": 75.2,
+  "wpm": 145,
+  "word_errors_pct": 4.2,
+  "differences": [
+   [
+    "replace",
+    "this",
+    "the"
+   ],
+   [
+    "delete",
+    "twenty one",
+    ""
+   ],
+   [
+    "delete",
+    "eighty seven to eighty eight",
+    ""
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.34,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 14.3,
+  "heard": "Yunus and the Whale. Long ago, in the city of Nineveh, Allah sent the Prophet Yunus, peace be upon him, to call his people back to the truth. He spoke to them for years. They laughed at him, and they turned away. So Yunus left the city in anger before Allah had given him permission to go. He boarded a ship that night. Out at sea, the sky turned black, and the waves rose like walls. Someone on the ship has done wrong, the sailors cried. Cast lots and let the sea take him. Three times they cast the lots. Three times the name was Yunus. He was thrown into the dark water, and a great whale swallowed him whole. In the belly of the whale, in darkness upon darkness, Yunus called out, there is no god but you. Glory be to you. Truly I have been among the wrongdoers. And Allah heard him. The Quran tells us, in chapter 21, verses 87 -88, that he answered his call and saved him from his distress. And that, Allah says, is how he saves the believers."
+ },
+ "Take 1.mp3": {
+  "seconds": 81.7,
+  "wpm": 134,
+  "word_errors_pct": 4.8,
+  "differences": [
+   [
+    "replace",
+    "quran",
+    "qur an"
+   ],
+   [
+    "delete",
+    "twenty one",
+    ""
+   ],
+   [
+    "delete",
+    "eighty seven to eighty eight",
+    ""
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.18,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 10.6,
+  "heard": "Yunus and the Whale Long ago, in the city of Nineveh, Allah sent the prophet Yunus, peace be upon him, to call his people back to the truth. He spoke to them for years, they laughed at him, and they turned away. So Yunus left the city in anger before Allah had given him permission to go. He boarded a ship that night. Out at sea the sky turned black and the waves rose like walls. Someone on this ship has done wrong, the sailors cried. Cast lots and let the sea take him. Three times they cast the lots. Three times the name was Yunus. He was thrown into the dark water and a great whale swallowed him whole. In the belly of the whale, in darkness upon darkness, Yunus called out, there is no God but you, glory be to you, truly I have been among the wrongdoers. And Allah heard him. The Qur 'an tells us in Chapter 21, Verses 87 -88, that he answered his call and saved him from his distress. And that, Allah says, is how he saves the believers."
+ },
+ "Take 2.mp3": {
+  "seconds": 74.1,
+  "wpm": 148,
+  "word_errors_pct": 3.7,
+  "differences": [
+   [
+    "replace",
+    "this",
+    "the"
+   ],
+   [
+    "delete",
+    "twenty one",
+    ""
+   ],
+   [
+    "delete",
+    "eighty seven",
+    ""
+   ],
+   [
+    "delete",
+    "eighty eight",
+    ""
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.44,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 21.7,
+  "heard": "Yunus and the Whale Long ago, in the city of Nineveh, Allah sent the prophet Yunus, peace be upon him, to call his people back to the truth. He spoke to them for years. They laughed at him, and they turned away. So Yunus left the city in anger, before Allah had given him permission to go. He boarded a ship that night. Out at sea, the sky turned black, and the waves rose like walls. Someone on the ship has done wrong, the sailors cried. Cast lots, and let the sea take him. Three times, they cast the lots. Three times, the name was Yunus. He was thrown into the dark water, and a great whale swallowed him whole. In the belly of the whale, in darkness upon darkness, Yunus called out, there is no God but you. Glory be to you. Truly, I have been among the wrongdoers. And Allah heard him. The Quran tells us, in chapter 21, verses 87 to 88, that he answered his call and saved him from his distress. And that, Allah says, is how he saves the believers."
+ },
+ "Take 3.mp3": {
+  "seconds": 72.0,
+  "wpm": 153,
+  "word_errors_pct": 3.2,
+  "differences": [
+   [
+    "delete",
+    "twenty one",
+    ""
+   ],
+   [
+    "delete",
+    "eighty seven",
+    ""
+   ],
+   [
+    "delete",
+    "eighty eight",
+    ""
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.38,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 8.9,
+  "heard": "Yunus and the Whale. Long ago in the city of Nineveh, Allah sent the prophet Yunus, peace be upon him, to call his people back to the truth. He spoke to them for years. They laughed at him and they turned away. So Yunus left the city in anger before Allah had given him permission to go. He boarded a ship that night. Out at sea, the sky turned black and the waves rose like walls. Someone on this ship has done wrong, the sailors cried. Cast lots and let the sea take him. Three times they cast the lots. Three times the name was Yunus. He was thrown into the dark water and a great whale swallowed him whole. In the belly of the whale, in darkness upon darkness, Yunus called out, there is no God but you. Glory be to you. Truly, I have been among the wrongdoers. And Allah heard him. The Quran tells us in chapter 21 verses 87 to 88 that he answered his call and saved him from his distress. And that, Allah says, is how he saves the believers."
+ },
+ "Take 4.mp3": {
+  "seconds": 71.5,
+  "wpm": 154,
+  "word_errors_pct": 3.2,
+  "differences": [
+   [
+    "delete",
+    "twenty one",
+    ""
+   ],
+   [
+    "delete",
+    "eighty seven",
+    ""
+   ],
+   [
+    "delete",
+    "eighty eight",
+    ""
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 1.0,
+  "longest_pause": 1.52,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 12.0,
+  "heard": "Yunus and the Whale Long ago, in the city of Nineveh, Allah sent the prophet Yunus, peace be upon him, to call his people back to the truth. He spoke to them for years, they laughed at him, and they turned away. So Yunus left the city in anger, before Allah had given him permission to go. He boarded a ship that night. Out at sea the sky turned black and the waves rose like walls. Someone on this ship has done wrong, the sailors cried. Cast lots and let the sea take him. Three times they cast the lots. Three times the name was Yunus. He was thrown into the dark water, and a great whale swallowed him whole. In the belly of the whale, in darkness upon darkness, Yunus called out, There is no God but you. Glory be to you. Truly I have been among the wrongdoers. And Allah heard him. The Quran tells us in chapter 21, verses 87 to 88, that he answered his call and saved him from his distress. And that, Allah says, is how he saves the believers."
+ },
+ "sample 0.mp3": {
+  "seconds": 12.0,
+  "wpm": 165,
+  "word_errors_pct": 109.5,
+  "differences": [
+   [
+    "replace",
+    "yunus",
+    "it is a little souvenir from the king of bohemia in return for my assistance in the case of the irene adler papers"
+   ],
+   [
+    "replace",
+    "whale long ago in the city of nineveh allah sent the prophet yunus peace be upon him to call his people back to the truth he spoke to them for years they laughed",
+    "ring i asked glancing"
+   ],
+   [
+    "delete",
+    "him and they turned away so yunus left the city in anger before allah had given him permission to go he boarded",
+    ""
+   ],
+   [
+    "replace",
+    "ship that night out at sea the sky turned black and the waves rose like walls someone on this ship has done wrong the sailors cried cast lots and let the sea take him three times they cast the lots three times the name was yunus he was thrown into the dark water and a great whale swallowed him whole in the belly of the whale in darkness upon darkness yunus called out there is no god but you glory be to you truly i have been among the wrongdoers and allah heard him the quran tells us in chapter twenty one verses eighty seven to eighty eight that he answered his call and saved him from his distress and that allah says is how he saves the believers",
+    "remarkable brilliance"
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.16,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 15.6,
+  "heard": "It is a little souvenir from the king of Bohemia, in return for my assistance in the case of the Irene Adler papers. And the ring? I asked, glancing at a remarkable brilliance."
+ },
+ "sample 1.mp3": {
+  "seconds": 12.0,
+  "wpm": 175,
+  "word_errors_pct": 98.9,
+  "differences": [
+   [
+    "delete",
+    "yunus and the whale long ago",
+    ""
+   ],
+   [
+    "replace",
+    "city of nineveh allah sent the prophet yunus peace be upon him to call his people back to the truth he spoke to them for years",
+    "water"
+   ],
+   [
+    "replace",
+    "laughed at",
+    "took"
+   ],
+   [
+    "replace",
+    "they turned away so yunus left",
+    "buried him on"
+   ],
+   [
+    "replace",
+    "city in anger before allah had given him permission",
+    "bank but i weren t comfortable long because i happened"
+   ],
+   [
+    "replace",
+    "go he boarded",
+    "think of something i knowed mighty well that"
+   ],
+   [
+    "replace",
+    "ship that night out at sea the sky turned black and the waves rose like walls someone on this ship has done wrong the sailors cried cast lots and let the sea take him three times they cast the lots three times the name was yunus he was thrown into the dark water and a great whale swallowed him whole in the belly of the whale in darkness upon darkness yunus called out there is no god but you glory be to you truly i have been among the wrongdoers and allah heard him the quran tells us in chapter twenty one verses eighty seven to eighty eight that he answered his call and saved him from his distress and that allah says is how he saves the believers",
+    "drowned man don t"
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 0.92,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 14.5,
+  "heard": "in the water. They took him and buried him on the bank. But I weren't comfortable long, because I happened to think of something. I knowed mighty well that a drowned man don't"
+ },
+ "sample 2.mp3": {
+  "seconds": 12.0,
+  "wpm": 200,
+  "word_errors_pct": 114.3,
+  "differences": [
+   [
+    "replace",
+    "yunus",
+    "for i had only a moment to see it end he swore an oath at me made a hit at me it was a round weak blow that missed me"
+   ],
+   [
+    "replace",
+    "the whale long ago in the city of nineveh allah sent the prophet yunus peace be upon",
+    "almost knocked himself down for it made"
+   ],
+   [
+    "replace",
+    "to call his people back to the truth he spoke to them for years they laughed at him and they turned away so yunus left the city in anger before allah had given him permission to go he boarded a ship that night out at sea the sky turned black and the waves rose like walls someone on this ship has done wrong the sailors cried cast lots and let the sea take him three times they cast the lots three times the name was yunus he was thrown into the dark water and a great whale swallowed him whole in the belly of the whale in darkness upon darkness yunus called out there is no god but you glory be to you truly i have been among the wrongdoers and allah heard him the quran tells us in chapter twenty one verses eighty seven to eighty eight that he answered his call and saved him from his distress and that allah says is how he saves the believers",
+    "stumble"
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 0.44,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 19.0,
+  "heard": "For I had only a moment to see it end. He swore an oath at me, made a hit at me. It was a round, weak blow that missed me, and almost knocked himself down, for it made him stumble."
+ },
+ "sample 3.mp3": {
+  "seconds": 12.0,
+  "wpm": 145,
+  "word_errors_pct": 107.4,
+  "differences": [
+   [
+    "replace",
+    "yunus",
+    "however pencroft observed that the shore was more equal that the ground rose"
+   ],
+   [
+    "replace",
+    "the whale",
+    "he declared that it was joined by a"
+   ],
+   [
+    "replace",
+    "ago in the city of nineveh allah sent the prophet yunus peace be upon him",
+    "slope"
+   ],
+   [
+    "delete",
+    "call his people back to the truth he spoke to them for years they laughed at him and they turned away so yunus left the city in anger before allah had given him permission to go he boarded",
+    ""
+   ],
+   [
+    "replace",
+    "ship that night out at sea the sky turned black and the waves rose like walls someone on this ship has done wrong the sailors cried cast lots and let the sea take him three times they cast the lots three times the name was yunus he was thrown into the dark water and a great whale swallowed him whole in the belly of the whale in darkness upon darkness yunus called out there is no god but you glory be to you truly i have been among the wrongdoers and allah heard him the quran tells us in chapter twenty one verses eighty seven to eighty eight that he answered his call and saved him from his distress and that allah says is how he saves the believers",
+    "hill whose mass"
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 0.56,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 13.3,
+  "heard": "However, Pencroft observed that the shore was more equal, that the ground rose, and he declared that it was joined by a long slope to a hill whose mass"
+ },
+ "sample 4.mp3": {
+  "seconds": 12.0,
+  "wpm": 165,
+  "word_errors_pct": 98.4,
+  "differences": [
+   [
+    "replace",
+    "yunus and",
+    "then he came i cannot well describe"
+   ],
+   [
+    "replace",
+    "whale long ago in",
+    "blow this dealt to my illusions"
+   ],
+   [
+    "replace",
+    "city of nineveh allah sent",
+    "more indistinct"
+   ],
+   [
+    "replace",
+    "prophet yunus peace be upon him to call his people back to",
+    "accusations were"
+   ],
+   [
+    "replace",
+    "truth he spoke to",
+    "less i liked"
+   ],
+   [
+    "delete",
+    "years",
+    ""
+   ],
+   [
+    "delete",
+    "laughed at him and they turned away so yunus",
+    ""
+   ],
+   [
+    "replace",
+    "city in anger before allah had given him permission",
+    "wider field"
+   ],
+   [
+    "replace",
+    "go he boarded a ship that night out at sea the sky turned black and the waves rose like walls someone on this ship has done wrong the sailors cried cast lots and let the sea take him three times they cast the lots three times the name was yunus he was thrown into the dark water and a great whale swallowed him whole in the belly of the whale in darkness upon darkness yunus called out there is no god but you glory be to you truly i have been among the wrongdoers and allah heard him the quran tells us in chapter twenty one verses eighty seven to eighty eight that he answered his call and saved him from his distress and that allah says is how he saves the believers",
+    "fancy"
+   ]
+  ],
+  "repeated_phrases": [],
+  "pauses_over_1.5s": 0.0,
+  "longest_pause": 1.12,
+  "choppy_gaps_mid_sentence": 0.0,
+  "pitch_range_semitones": 13.1,
+  "heard": "Then he came. I cannot well describe the blow this dealt to my illusions. The more indistinct the accusations were the less I liked them, for they left the wider field to fancy."
+ }
+}
