@@ -30,10 +30,10 @@ jobs:
       - run: pip install -q beautifulsoup4 lxml pymupdf wordfreq mutagen imageio-ffmpeg "misaki[en]>=0.9.4" || true
       - run: python tools/preview.py warm
       - if: startsWith(matrix.v, 'clone')
-        run: V="${{ matrix.v }}"; python tools/final/fetch_ref.py "${V#clone:}" /tmp/clone.wav
+        run: V="${{ matrix.v }}"; python tools/final/fetch_ref.py "${V#*:}" /tmp/clone.wav
       - run: python tools/final/run.py "${{ matrix.v }}"
       - if: startsWith(matrix.v, 'clone')
-        run: V="${{ matrix.v }}"; ffmpeg -y -v error -i /tmp/clone.wav -b:a 96k "out/D - ${V#clone:} (his real voice sample).mp3"
+        run: V="${{ matrix.v }}"; ffmpeg -y -v error -i /tmp/clone.wav -b:a 96k "out/D - ${V#*:} (his real voice sample).mp3"
       - uses: actions/upload-artifact@v4
         with: { name: 'preview-${{ strategy.job-index }}', path: out }
   check:
