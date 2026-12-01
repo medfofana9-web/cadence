@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      matrix: { v: ['clone:Kevin Green', 'clone:Bob Neufeld', 'clone:Mark F. Smith', 'clone:ChipDoc'] }
+      matrix: { v: ['clone:Mark F. Smith'] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

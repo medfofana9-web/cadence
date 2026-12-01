@@ -61,7 +61,7 @@ for i, p in enumerate(PARAS):
             w.append(seg); w.append(np.zeros(int(m.sr * (.75 if len(st_.split()) <= 7 else .55)), np.float32))
     w[-1] = np.zeros(int(m.sr * after), np.float32)
     print('paragraph', i + 1, t, flush=True)
-a = np.concatenate(w); json.dump(plan, open(f'{OUT}/plan-{V}.json', 'w'), indent=1)
+a = np.concatenate(w); json.dump(plan, open(f'{OUT}/plan.json', 'w'), indent=1)
 if V.startswith('clone'):
     master(a, m.sr, 'D - ' + V.split(':', 1)[1])
 elif V == 'male':
