@@ -2300,7 +2300,7 @@ function paintNow(t) {
   // the player adapts to what's playing: music, a book, a talk (podcast or lecture) or Quran
   const ctx = playCtx(t); for (const c of ['music', 'book', 'talk', 'quran']) document.body.classList.toggle('ctx-' + c, ctx === c);
   { const sp = $('#p-speed'); if (sp) sp.textContent = (P.speed || 1) + '×'; }
-  { const tl = $('#tab-lyrics'); if (tl) tl.lastChild.textContent = isBook(t) ? 'Chapters' : 'Lyrics'; }
+  { const tl = $('#tab-lyrics'); if (tl) tl.lastChild.textContent = isBook(t) ? 'Text' : 'Lyrics'; }
   $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
   $('#now-from').textContent = P.mode === 'flow' ? 'Fof Flow' : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
@@ -2358,7 +2358,7 @@ function updatePlayIcons() {
   document.body.classList.toggle('is-paused', paused);
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = paused ? 'paused' : 'playing';
   if (S.route === 'books' || S.route === 'book') { clearTimeout(updatePlayIcons.t); updatePlayIcons.t = setTimeout(render, 120); }
-  if (isBook(current()) && P.panel === 'lyrics' && $('#now').classList.contains('open')) renderPanel();
+  if (isBook(current()) && P.panel === 'lyrics' && $('#now').classList.contains('open') && !P.lyrics?.book) renderPanel();
 }
 function updateModes() {
   ['#p-shuffle', '#now-shuffle'].forEach(s => { $(s).classList.toggle('on', P.shuffle); $(s).setAttribute('aria-pressed', P.shuffle); });
@@ -2700,7 +2700,7 @@ async function renderPanel() {
     box.innerHTML = a ? `<div class="lyrics q-now"><p class="q-now-ar" dir="rtl" lang="ar">${esc(a.ar)}</p><p class="q-now-en">${esc(a.en)}</p><div class="lyrics-credit">Translation: Saheeh International</div></div>` : '';
     $('#lyrics-return').hidden = true; return;
   }
-  if (isBook(t)) { box.innerHTML = chapterPanel(t); $('#lyrics-return').hidden = true; return; }
+  if (isBook(t)) return bookTextPanel(t, box);
   if (t.kind === 'episode') { box.innerHTML = `<div class="lyrics plain pod-notes"><h3>${esc(t.title)}</h3><p>${esc((t.about || '').replace(/<[^>]+>/g, ' ')) || 'No show notes.'}</p></div>`; $('#lyrics-return').hidden = true; return; }
   if (!P.lyrics || P.lyrics.id !== t.id) {
     box.innerHTML = `<div class="lyrics-skel">${'<i></i>'.repeat(6)}</div>`;
@@ -2718,6 +2718,30 @@ async function renderPanel() {
   $('#lyrics-return').hidden = true;
   if (P.lyrics.lines) syncLyrics(engine.el.currentTime, true);
 }
+/** Audiobooks: the Lyrics button shows the chapter's words, lighting up each sentence as it's read (like Apple Podcasts transcripts). */
+const bookTagTried = new Set();
+async function bookTextPanel(t, box) {
+  $('#lyrics-return').hidden = true;
+  if (!rdText(t) && t.local && !bookTagTried.has(t.id)) { // older imports: the words are in the file, just not saved yet
+    bookTagTried.add(t.id);
+    try { const blob = await db.get('audio', t.id); const tags = blob ? await meta.readTags(blob) : {}; if (tags.read?.s) { t.read = tags.read; saveTrack(t); } } catch {}
+    if (current()?.id !== t.id || P.panel !== 'lyrics') return;
+  }
+  const s = rdText(t);
+  if (P.bookView === 'chapters' || !s) {
+    P.lyrics = null;
+    box.innerHTML = (s ? '' : `<div class="bt-none"><b>No words for this chapter yet</b><span>The text is saved when a chapter is narrated. Narrate this book again to add it.</span></div>`) + chapterPanel(t, !!s);
+    return;
+  }
+  if (P.lyrics?.id !== t.id || !P.lyrics.book || !box.querySelector('.book-text')) {
+    P.lyrics = { id: t.id, book: true, lines: s.map(([ms, text]) => ({ t: ms / 1000, text })) }; P.lyricLine = -1;
+    let html = '', para = [];
+    s.forEach(([ms, txt, end], i) => { para.push(`<span data-t="${ms / 1000}" data-i="${i}">${esc(txt)}</span>`); if (end) { html += `<p>${para.join(' ')}</p>`; para = []; } });
+    if (para.length) html += `<p>${para.join(' ')}</p>`;
+    box.innerHTML = `<div class="lyrics book-text" id="lyrics"><div class="bt-head">${esc(t.title)}</div>${html}<div class="lyrics-tools"><button class="link" data-action="book-view" data-v="chapters">Chapters</button><span class="sep">·</span><button class="link" data-action="read-now">Open in reader</button></div></div>`;
+  }
+  syncLyrics(engine.el.currentTime, true);
+}
 function syncLyrics(c, force) {
   const L = P.lyrics.lines; let i = -1;
   c += current()?.lyricOffset ? -current().lyricOffset : 0;
@@ -2725,8 +2749,8 @@ function syncLyrics(c, force) {
   if (i === P.lyricLine && !force) return;
   P.lyricLine = i;
   const box = $('#lyrics'); if (!box) return;
-  box.querySelector('p.on')?.classList.remove('on');
-  const p = box.querySelector(`p[data-i="${i}"]`);
+  box.querySelector('.on')?.classList.remove('on');
+  const p = box.querySelector(`[data-i="${i}"]`);
   if (p) { p.classList.add('on'); if (P.follow) { P.autoScrolling = true; p.scrollIntoView({ block: 'center', behavior: force || S.settings.reduceMotion ? 'auto' : 'smooth' }); setTimeout(() => { P.autoScrolling = false; }, 700); } }
 }
 ['wheel', 'touchmove'].forEach(ev => $('#now-panel').addEventListener(ev, () => { if (P.panel === 'lyrics' && P.lyrics?.lines) { P.follow = false; $('#lyrics-return').hidden = false; } }, { passive: true }));
@@ -3228,6 +3252,7 @@ document.addEventListener('click', async e => {
       case 'book-filter': S.bookFilter = a.dataset.f; return render();
       case 'book-read': { const ch = bookChapters(a.dataset.book); const c = ch.find(x => x.id === current()?.id) || ch[bookSpot(a.dataset.book).i]; return c && openReader(c.id); }
       case 'read-now': return current() && openReader(current().id);
+      case 'book-view': P.bookView = a.dataset.v; P.lyrics = null; P.follow = true; return renderPanel();
       case 'rd-open': RD.id = id; return paintReader();
       case 'artist-more': e.preventDefault(); return artistSheet();
       case 'want': { e.stopPropagation(); try { return toggleWant(JSON.parse(a.dataset.w)); } catch { return; } }
@@ -3429,7 +3454,7 @@ document.addEventListener('click', async e => {
   }
   const row = e.target.closest('.track[data-list]');
   if (row && !e.target.closest('button,.handle,a')) { const ids = S.lists[row.dataset.list]; return playList(ids, +row.dataset.i, { context: ids.context || contextName(), ctxRoute: collectionRoute() }); }
-  const lyr = e.target.closest('.lyrics p[data-t]');
+  const lyr = e.target.closest('.lyrics [data-t]');
   if (lyr) { engine.el.currentTime = +lyr.dataset.t; P.follow = true; $('#lyrics-return').hidden = true; if (engine.el.paused) engine.el.play(); }
 });
 function collectionRoute() { return ['album', 'artist', 'playlist', 'smart', 'mix', 'mood', 'liked', 'daily'].includes(S.route) ? location.hash.replace(/^#\/?/, '') && decodeURIComponent(location.hash.replace(/^#\/?/, '')) : ''; }
@@ -3655,9 +3680,9 @@ function bookSpeed(on) {
   P.bookRate = on; P.speed = r; engine.setRate(r);
   const b = $('#speed-btn'); if (b) { b.textContent = r + '×'; b.classList.toggle('on', r !== 1); }
 }
-function chapterPanel(t) {
+function chapterPanel(t, hasText) {
   const key = bookKey(t), ch = bookChapters(key);
-  return `<div class="book-chapters"><div class="bc-head"><b>${esc(t.album || 'Chapters')}</b><span>${esc(t.artist)}</span><button class="pill-btn bc-read" data-action="read-now">${icon('read')}Read along</button></div>${chapterList(ch, key)}</div>`;
+  return `<div class="book-chapters"><div class="bc-head"><b>${esc(t.album || 'Chapters')}</b><span>${esc(t.artist)}</span>${hasText ? '<button class="pill-btn bc-read" data-action="book-view" data-v="text">Show the words</button>' : `<button class="pill-btn bc-read" data-action="read-now">${icon('read')}Read along</button>`}</div>${chapterList(ch, key)}</div>`;
 }
 /** Long chapters are recorded in parts ("Part One (2 of 3)"). Show them under one numbered chapter; each part still plays on its own. */
 function chapterList(ch, key) {
