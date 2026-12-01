@@ -1,0 +1,22 @@
+name: LibriVox voice samples
+on:
+  push:
+    branches: [lv-samples]
+permissions:
+  contents: write
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: |
+          mkdir -p s
+          for R in "Bob Neufeld" "Mark F. Smith" "Kevin Green" "ChipDoc" "Peter Yearsley" "Phil Chenevert" "David Clarke" "Mark Nelson" "Tom Weiss" "Don W. Jenkins"; do
+            timeout 240 python3 tools/final/fetch_ref.py "$R" "/tmp/r.wav" > /tmp/log.txt 2>&1 && ffmpeg -y -v error -i /tmp/r.wav -b:a 128k "s/$R.mp3" && grep "ref from" /tmp/log.txt | sed "s/^/$R: /" >> s/sources.txt || { echo "$R failed"; tail -3 /tmp/log.txt; }
+          done
+          ls -la s; cat s/sources.txt
+      - run: |
+          git config user.name fof-bot; git config user.email bot@users.noreply.github.com
+          cp -r s /tmp/s; git checkout -q --orphan lv-samples-out; git rm -rfq .; cp /tmp/s/* .; git add -A; git commit -qm samples; git push -qf origin lv-samples-out

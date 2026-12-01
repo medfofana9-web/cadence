@@ -1,5 +1,5 @@
 # Gets a clean ~20 s stretch of a LibriVox reader's own voice (public domain recordings) to use as the narrator voice.
-import sys, json, re, subprocess, urllib.request, urllib.parse, random
+import os, sys, json, re, subprocess, urllib.request, urllib.parse, random
 name = sys.argv[1]
 q = f'collection:librivoxaudio AND description:"read by {name}"'
 u = 'https://archive.org/advancedsearch.php?' + urllib.parse.urlencode({'q': q, 'fl[]': 'identifier', 'rows': 40, 'output': 'json', 'sort[]': 'downloads desc'})
@@ -14,5 +14,5 @@ for ident in ids:
     f = mp3[1]; src = f'https://archive.org/download/{ident}/{urllib.parse.quote(f)}'
     subprocess.run(['curl', '-sL', '-o', '/tmp/src.mp3', src], check=True)
     # skip the LibriVox opening announcement; take 20 s from a couple of minutes in, loudness-matched
-    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-ss', '150', '-t', '20', '-i', '/tmp/src.mp3', '-ac', '1', '-ar', '24000', '-af', 'highpass=f=60,loudnorm=I=-20', sys.argv[2]], check=True)
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-ss', os.environ.get('SS', '150'), '-t', os.environ.get('T', '30'), '-i', '/tmp/src.mp3', '-ac', '1', '-ar', '24000', '-af', 'highpass=f=60,loudnorm=I=-18', sys.argv[2]], check=True)
     print('ref from', ident, f, flush=True); break
