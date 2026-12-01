@@ -1781,7 +1781,7 @@ async function importOne(j, known) {
   return t.maybeDupOf ? 'maybe' : 'ok';
 }
 /* A chapter read again in the new narrator voice replaces the older reading of the same chapter, everywhere. */
-const BOOK_ALIAS = { 'full page fax print': 'animals in the quran tell their stories' };
+const BOOK_ALIAS = { 'full page fax print': 'animals in the quran tell their stories', 'full page photo print': 'the early muslim women' };
 const readBook = a => { const k = fold(String(a || '')).replace(/[^a-z0-9]+/g, ' ').trim(); return BOOK_ALIAS[k] || k; };
 const chKey = t => fold(String(t || '')).replace(/\.mp3$/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
 async function forgetTrack(id) {
@@ -1796,13 +1796,12 @@ async function replaceOlderReading(t) {
 }
 /** One time: take out the half-finished narration files the Mac picked up as songs, and give the Animals book its real name. */
 async function cleanNarrationLeftovers() {
-  if (!S.user || await kv.get('narrationClean1', false)) return;
+  if (!S.user || await kv.get('narrationClean2', false)) return;
   const junk = [...S.tracks.values()].filter(t => /\.mp3\.wav$/i.test(t.file || '') || /\.mp3\.wav$/i.test(t.original?.file || ''));
   for (const t of junk) await forgetTrack(t.id);
-  for (const t of S.tracks.values()) if (readBook(t.album) === 'animals in the quran tell their stories' && t.album !== 'Animals in the Quran Tell Their Stories') {
-    Object.assign(t, { album: 'Animals in the Quran Tell Their Stories', artist: 'Ahmad Bahjat', albumArtist: 'Ahmad Bahjat' }); await saveTrack(t);
-  }
-  await kv.set('narrationClean1', true); if (junk.length) { S.ver++; render(); }
+  const NAMES = { 'animals in the quran tell their stories': ['Animals in the Quran Tell Their Stories', 'Ahmad Bahjat'], 'the early muslim women': ['The Early Muslim Women', 'Abdel-Hamid Eliwa'] };
+  for (const t of S.tracks.values()) { const nm = NAMES[readBook(t.album)]; if (nm && t.album !== nm[0]) { Object.assign(t, { album: nm[0], artist: nm[1], albumArtist: nm[1] }); await saveTrack(t); } }
+  await kv.set('narrationClean2', true); if (junk.length) { S.ver++; render(); }
 }
 async function uploadTrack(t, audioBlob, artBlob) {
   const where = await cloud.uploadFile('audio/' + t.id, audioBlob);
