@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      matrix: { v: ['clone:Mark F. Smith'] }
+      matrix: { v: ['clone-turbo:Mark F. Smith'] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,4 +60,4 @@ jobs:
         run: |
           mkdir /tmp/r && cp out/* /tmp/r/
           git config user.name fof-bot; git config user.email bot@users.noreply.github.com
-          git checkout -q --orphan voice-clone-out; git rm -rfq .; cp /tmp/r/* .; git add -A; git commit -qm "voice previews"; git push -qf origin voice-clone-out
+          git checkout -q --orphan voice-turbo-out; git rm -rfq .; cp /tmp/r/* .; git add -A; git commit -qm "voice previews"; git push -qf origin voice-turbo-out
