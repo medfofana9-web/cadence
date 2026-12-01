@@ -162,6 +162,23 @@ def to_mp3(wav, sr, path, tags, cover, read=None):
     os.replace(path + '.part.mp3', path)   # appears all at once, so Fof Music never imports a half-written file
 
 
+def _key(t): return re.sub(r'[^a-z0-9]+', ' ', re.sub(r'\(\d+ of \d+\)', '', t.lower())).strip()
+
+
+def unrepeat(chunks, title):
+    """No saying the same thing twice: the chapter's own heading (already read as the title), a line read again
+    right after itself, and web addresses that come back on every page."""
+    tk, out, recent = _key(title), [], []
+    for c, end in chunks:
+        c = re.sub(r'\b(?:https?://|www\.)\S+', '', c).strip()
+        k = _key(c)
+        if not k: continue
+        if len(out) < 3 and (k == tk or (len(k) > 3 and tk.startswith(k))): continue
+        if k in recent and len(k.split()) >= 5: continue   # a long line read again right after itself
+        out.append((c, end)); recent = (recent + [k])[-4:]
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('book'); ap.add_argument('out')
@@ -185,7 +202,7 @@ def main():
             tts = (Kokoro if a.engine == 'kokoro' else Chatterbox)(a.voice)
         text = ch['text']
         if a.limit_words: text = ' '.join(text.split()[:a.limit_words])
-        chunks = [(ch['title'] + '.', True)] + list(sentences(text, tts.limit))
+        chunks = [(ch['title'] + '.', True)] + unrepeat(list(sentences(text, tts.limit)), ch['title'])
         out, t0 = [np.zeros(int(tts.sr * 0.6), dtype=np.float32)], time.time()
         pos, read = int(tts.sr * 0.6), []   # read: [start ms, shown text, 1 if a paragraph ends here]
         for k, (c, para_end) in enumerate(chunks):
