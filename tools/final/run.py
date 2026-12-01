@@ -41,7 +41,7 @@ if V == 'kokoro':
 open('/tmp/text.txt', 'w').write(TEXT); sys.argv = ['preview.py', 'render', '/tmp/text.txt', '/tmp/x']
 G = {'__name__': 'p'}; exec(open('tools/preview.py').read().split('# ---- Whole chapters')[0], G)
 from chatterbox.tts import ChatterboxTTS
-ref = '/tmp/ref_af_heart.wav' if V == 'vc' else '/tmp/ref.wav'
+ref = '/tmp/ref_af_heart.wav' if V == 'vc' else '/tmp/clone.wav' if V.startswith('clone') else '/tmp/ref.wav'
 m = ChatterboxTTS.from_pretrained(device='cpu')
 def pieces(p, maxw=60):
     sents = [x for x in re.split(r'(?<=[.!?])\s+', p) if x.strip()]; out, cur = [], []
@@ -62,7 +62,9 @@ for i, p in enumerate(PARAS):
     w[-1] = np.zeros(int(m.sr * after), np.float32)
     print('paragraph', i + 1, t, flush=True)
 a = np.concatenate(w); json.dump(plan, open(f'{OUT}/plan-{V}.json', 'w'), indent=1)
-if V == 'male':
+if V.startswith('clone'):
+    master(a, m.sr, 'D - ' + V.split(':', 1)[1])
+elif V == 'male':
     UP = 2 ** (0.5 / 12)
     master(a, m.sr, 'B - Expressive male voice', f'asetrate={m.sr}*{UP:.5f},aresample={m.sr},atempo={1 / UP:.5f},')
 else:
