@@ -18,7 +18,7 @@ def note(m):
 
 def say(**k):
     print(json.dumps(k), flush=True)
-    if k.get('step') not in ('progress', 'skip'): note(json.dumps(k))
+    if k.get('step') != 'skip': note(json.dumps(k))
 
 
 def safe(s): return re.sub(r'[\\/:*?"<>|]+', '', s).strip()[:80] or 'Untitled'
