@@ -443,13 +443,31 @@ async function renewReminder() {
 }
 function seekWhenReady(t) { const el = engine.el; const go_ = () => { try { el.currentTime = t; } catch {} onTime(); }; el.readyState >= 1 ? go_() : el.addEventListener('loadedmetadata', go_, { once: true }); }
 
+/** Signs back in from the saved backup (after the Mac slept, the connection dropped, or the browser lost its copy). */
+async function restoreSession(c) {
+  try {
+    const b = await kv.get('authBackup', null);
+    if (!b?.refresh_token) return null;
+    for (let i = 0; i < 3; i++) {
+      const { data, error } = await c.auth.refreshSession({ refresh_token: b.refresh_token });
+      if (data?.session?.user) return data.session.user;
+      if (error && /invalid|not found|revoked|already used/i.test(error.message || '')) return null;
+      await new Promise(r => setTimeout(r, 5000 * (i + 1)));
+    }
+  } catch (e) { console.warn('restore sign-in', e); }
+  return null;
+}
 async function initCloud() {
   if (!cloud.cloudConfigured()) return;
   try {
     S.user = await cloud.user();
-    if (S.user) { liveStart(); syncDown().then(() => setTimeout(autoUpload, 5000)); }
     const c = await cloud.sb();
-    c.auth.onAuthStateChange((_e, session) => {
+    // a lost sign-in comes back on its own: a backup of it is kept apart from the browser's own copy
+    if (!S.user) S.user = await restoreSession(c);
+    if (S.user) { liveStart(); syncDown().then(() => setTimeout(autoUpload, 5000)); }
+    c.auth.onAuthStateChange((ev, session) => {
+      if (session?.refresh_token) kv.set('authBackup', { access_token: session.access_token, refresh_token: session.refresh_token });
+      if (ev === 'SIGNED_OUT' && !S.signingOut && S.user) { restoreSession(c).then(u => { S.user = u; render(); }); return; }
       const was = S.user?.id; S.user = session?.user || null;
       if (S.user && S.user.id !== was) { liveStart(); syncDown().then(() => setTimeout(autoUpload, 5000)); }
       if (S.route === 'settings') render();
@@ -3363,7 +3381,7 @@ document.addEventListener('click', async e => {
         } catch (err) { a.disabled = false; toast(friendlyError(err, 'Couldn’t sign in. Try again.')); }
         return;
       }
-      case 'sign-out': await cloud.signOut(); S.user = null; return render();
+      case 'sign-out': S.signingOut = true; await kv.set('authBackup', null); await cloud.signOut(); S.user = null; S.signingOut = false; return render();
       case 'sync': await syncDown(); return toast(S.lastSync && Date.now() - S.lastSync < 5000 ? 'Up to date' : 'Couldn’t sync');
     }
     return;
@@ -6114,7 +6132,7 @@ if (DESK) {
       let { data } = await c.auth.getSession();
       const exp = (data.session?.expires_at || 0) * 1000;
       if (data.session && exp - Date.now() < 10 * 60 * 1000) ({ data } = await c.auth.refreshSession());
-      const u = data.session?.user || null;
+      const u = data.session?.user || await restoreSession(c);
       if (u && !S.user) { S.user = u; liveStart(); syncDown().then(() => { setTimeout(autoUpload, 5000); DESK.scanNow(); }); if (S.route === 'settings' || S.route === 'import') render(); }
       if (!u && !S.user) signedOutAlert();
     } catch (e) { console.warn('keep signed in', e); }
