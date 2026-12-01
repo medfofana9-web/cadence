@@ -6061,6 +6061,7 @@ const DESK = window.fofDesktop || null;
 if (DESK) {
   document.documentElement.classList.add('desktop-app');
   let busy = false, pending = null;
+  const DESK_START = Date.now();
   const waitIdle = async () => { for (let i = 0; i < 600 && IMP.running; i++) await new Promise(r => setTimeout(r, 1000)); return !IMP.running; };
   async function deskImport(list) {
     // a list that arrives mid-import is kept and handled right after, never dropped
@@ -6069,8 +6070,9 @@ if (DESK) {
     try {
       // wait until the library has loaded and any import in progress has finished
       for (let i = 0; i < 120 && (IMP.running || !S.tracks.size && !S.bootDone); i++) await new Promise(r => setTimeout(r, 1000));
-      // your library has to arrive from the cloud first, so nothing already in it is added twice
-      if (cloud.cloudConfigured() && (!S.user || !S.lastSync)) { setTimeout(() => DESK.scanNow(), 30000); return; }
+      // signed in: let your cloud library arrive first (up to 3 minutes), so nothing already in it is added twice.
+      // signed out: add the songs on this Mac anyway; they upload on their own once you sign back in.
+      if (cloud.cloudConfigured() && S.user && !S.lastSync && Date.now() - DESK_START < 3 * 60 * 1000) { setTimeout(() => DESK.scanNow(), 30000); return; }
       // one time: earlier versions could mark songs as done without adding them, so look at everything again
       if (!(await kv.get('deskSeenReset2', false))) { await kv.set('deskSeen', []); await kv.set('deskSeenReset2', true); }
       const seen = new Set(await kv.get('deskSeen', []));
@@ -6104,6 +6106,35 @@ if (DESK) {
     }
   }
   DESK.onFiles(deskImport);
+  // stay signed in: after sleep or a lost connection, quietly renew the sign-in instead of dropping it
+  async function keepSignedIn() {
+    if (!cloud.cloudConfigured() || !navigator.onLine) return;
+    try {
+      const c = await cloud.sb(); if (!c) return;
+      let { data } = await c.auth.getSession();
+      const exp = (data.session?.expires_at || 0) * 1000;
+      if (data.session && exp - Date.now() < 10 * 60 * 1000) ({ data } = await c.auth.refreshSession());
+      const u = data.session?.user || null;
+      if (u && !S.user) { S.user = u; liveStart(); syncDown().then(() => { setTimeout(autoUpload, 5000); DESK.scanNow(); }); if (S.route === 'settings' || S.route === 'import') render(); }
+      if (!u && !S.user) signedOutAlert();
+    } catch (e) { console.warn('keep signed in', e); }
+  }
+  // if it really is signed out, say so loudly (at most every 6 hours) instead of failing quietly
+  async function signedOutAlert() {
+    const last = await kv.get('signedOutAlertAt', 0);
+    if (Date.now() - last < 6 * 3600 * 1000) return;
+    kv.set('signedOutAlertAt', Date.now());
+    const msg = 'New songs are added on this Mac but won’t reach your iPhone until you sign in.';
+    toast('Fof Music is signed out on this Mac', ['Sign in', () => go('settings/account')]);
+    try {
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      if (Notification.permission === 'granted') { const n = new Notification('Sign in to Fof Music', { body: msg }); n.onclick = () => go('settings/account'); }
+    } catch {}
+  }
+  setTimeout(keepSignedIn, 20000);
+  setInterval(keepSignedIn, 5 * 60 * 1000);
+  addEventListener('online', () => setTimeout(keepSignedIn, 3000));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) keepSignedIn(); });
   DESK.onControl(a => { if (a === 'toggle') toggle(); else if (a === 'next') next(); else if (a === 'prev') prev(); else if (a === 'flow') flow(); });
   const tell2 = () => { const t = current(); DESK.state({ title: t?.title || '', artist: t?.artist || '', playing: !engine.el.paused }); };
   engine.el.addEventListener('play', tell2); engine.el.addEventListener('pause', tell2); engine.el.addEventListener('loadedmetadata', tell2);
