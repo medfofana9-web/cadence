@@ -184,6 +184,13 @@ class Chatterbox:
         if dev == 'mps':  # the published weights were saved on a GPU; load them onto the Mac's
             orig = torch.load; torch.load = lambda *a, **k: orig(*a, **{**k, 'map_location': torch.device('mps')})
         self.house = voice in (None, '', 'default', HOUSE)
+        try:   # the audio watermark library fails to load on some Macs; the reading doesn't need it
+            import perth
+            if getattr(perth, 'PerthImplicitWatermarker', None) is None:
+                class _NoMark:
+                    def apply_watermark(self, wav, sample_rate=None, **k): return wav
+                perth.PerthImplicitWatermarker = _NoMark
+        except Exception: pass
         if self.house:   # the engine and the stretch of Mark's reading Med picked (Take 3, from Great Expectations)
             from chatterbox.tts_turbo import ChatterboxTurboTTS
             try:
