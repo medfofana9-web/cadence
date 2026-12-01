@@ -108,7 +108,7 @@ def islamic(t):
 
 
 # The same names spelled the way they sound, for engines that read spelling (Chatterbox)
-RESPELL = {'Allah': 'Allaah', 'Allaah': 'Allaah', 'Quran': 'Qur-aan', "Qur'an": 'Qur-aan', 'Quranic': 'Qur-aanic', 'Umar': 'Oomar', 'Uthman': 'Uthmaan',
+RESPELL = {'Allaah': 'Allah', 'Quran': 'Qur-aan', "Qur'an": 'Qur-aan', 'Quranic': 'Qur-aanic', 'Umar': 'Oomar', 'Uthman': 'Uthmaan',
     'Hurairah': 'Hu-rayra', 'Hurayrah': 'Hu-rayra', 'Aishah': 'Aa-isha', 'Aisha': 'Aa-isha', 'Khadijah': 'Kha-deeja', 'Fatimah': 'Faa-tima',
     'Musa': 'Moosa', 'Isa': 'Eesa', 'Yusuf': 'Yoosuf', 'Yunus': 'Yoonus', 'Ibrahim': 'Ibra-heem', 'Ismail': 'Isma-eel', 'Ishaq': 'Is-haaq',
     'Yaqub': 'Ya-qoob', "Ya'qub": 'Ya-qoob', 'Ayyub': 'Ay-yoob', 'Dawud': 'Daa-wood', 'Sulaiman': 'Sulay-maan', 'Sulayman': 'Sulay-maan',
@@ -139,7 +139,7 @@ class Kokoro:
 # The house narrator for every reading: Mark F. Smith's voice (from his public-domain LibriVox recordings),
 # spoken by Chatterbox. A director picks the tone for each passage: steady for narration, more feeling for dialogue
 # and dramatic moments, slower and quieter for the Quran, hadith and prayers.
-HOUSE = 'mark'
+HOUSE = 'mark3'
 SITE = 'https://medfofana9-web.github.io/cadence/'
 FX = 'highpass=f=60,acompressor=threshold=-24dB:ratio=2.5:attack=10:release=200,'
 TONES = {'narration': (.5, .5, .65), 'dramatic': (.72, .5, .72), 'reverent': (.38, .32, .55)}
@@ -152,11 +152,11 @@ def tone(t):
 
 
 def house_ref():
-    ref = os.path.join(HERE, 'refs', HOUSE + '.wav')
+    ref = os.path.join(HERE, 'refs', HOUSE + '.wav')   # a new name for each new voice, so the old one is never reused
     if not os.path.exists(ref):
         import urllib.request
         os.makedirs(os.path.dirname(ref), exist_ok=True)
-        urllib.request.urlretrieve(f'{SITE}tools/audiobook/refs/{HOUSE}.wav?t={int(time.time())}', ref + '.part'); os.replace(ref + '.part', ref)
+        urllib.request.urlretrieve(f'{SITE}tools/audiobook/refs/mark.wav?t={int(time.time())}', ref + '.part'); os.replace(ref + '.part', ref)
     return ref
 
 
@@ -166,27 +166,33 @@ def trim(a, sr):
 
 
 class Chatterbox:
-    limit = 360           # about 60 words per pass, so a thought is read in one breath, not sentence by sentence
-    gaps = (0.5, 1.0)     # between passes, end of paragraph
+    limit = 420           # about 70 words per pass, so a thought is read in one breath
+    gaps = (0.45, 1.1)    # between passes, end of paragraph
     phonemes = False      # Chatterbox reads spelling, so Arabic names are respelled, not given as phonemes
     def __init__(self, voice):
         import torch
-        from chatterbox.tts import ChatterboxTTS
         dev = 'mps' if torch.backends.mps.is_available() else 'cuda' if torch.cuda.is_available() else 'cpu'
         if dev == 'mps':  # the published weights were saved on a GPU; load them onto the Mac's
             orig = torch.load; torch.load = lambda *a, **k: orig(*a, **{**k, 'map_location': torch.device('mps')})
-        self.m = ChatterboxTTS.from_pretrained(device=dev); self.sr = self.m.sr
         self.house = voice in (None, '', 'default', HOUSE)
-        ref = house_ref() if self.house else (voice if os.path.exists(voice) else os.path.join(HERE, 'refs', voice + '.wav'))
-        if ref and os.path.exists(ref): self.m.prepare_conditionals(ref, exaggeration=.5)
-    def take(self, text, ex, cfg, temp):
-        return trim(self.m.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).cpu().numpy(), self.sr)
+        if self.house:   # the engine and the stretch of Mark's reading Med picked (Take 3, from Great Expectations)
+            from chatterbox.tts_turbo import ChatterboxTurboTTS
+            self.m = ChatterboxTurboTTS.from_pretrained(device=dev); self.m.prepare_conditionals(house_ref())
+        else:
+            from chatterbox.tts import ChatterboxTTS
+            self.m = ChatterboxTTS.from_pretrained(device=dev)
+            ref = voice if os.path.exists(voice) else os.path.join(HERE, 'refs', voice + '.wav')
+            if os.path.exists(ref): self.m.prepare_conditionals(ref, exaggeration=.35)
+        self.sr = self.m.sr
+    def take(self, text):
+        if self.house: w = self.m.generate(text, temperature={'reverent': .6, 'dramatic': .85}.get(tone(text), .75))
+        else: w = self.m.generate(text, exaggeration=.35, cfg_weight=.4, temperature=.7)
+        return trim(w.squeeze(0).cpu().numpy(), self.sr)
     def __call__(self, text):
-        ex, cfg, temp = TONES[tone(text)] if self.house else (.35, .4, .7)
         # a take far too long or too short for its words skipped, stuttered or repeated something: read it again
         n, best, bs = max(1, len(text.split())), None, 9
         for _ in range(3):
-            w = self.take(text, ex, cfg, temp); spw = len(w) / self.sr / n
+            w = self.take(text); spw = len(w) / self.sr / n
             if 0.24 <= spw <= 0.55: return w
             if abs(spw - .38) < bs: best, bs = w, abs(spw - .38)
         return best
@@ -243,7 +249,7 @@ ISLAMIC = re.compile(r'prophet|quran|qur.an|hadith|companion|muhammad|islam|musl
 def house(a):
     """The Mac app asks for its old voice: run again in the house narrator's own environment. The first time, every
     book narrated before goes back in line (Islamic books first) and is read again; chapters are replaced one by one."""
-    books = os.path.dirname(os.path.abspath(a.book)); done = os.path.join(books, 'Narrated'); mark = os.path.join(HERE, '.house-mark-1')
+    books = os.path.dirname(os.path.abspath(a.book)); done = os.path.join(books, 'Narrated'); mark = os.path.join(HERE, '.house-' + HOUSE)
     if os.path.basename(books) == 'Fof Music Books' and not os.path.exists(mark):
         names = [n for n in (os.listdir(done) if os.path.isdir(done) else []) if re.search(r'\.(epub|pdf)$', n, re.I)]
         names.sort(key=lambda n: (0 if ISLAMIC.search(n) else 1, n)); t0 = time.time() - 86400
@@ -309,7 +315,7 @@ def main():
             try: w = tts(said)
             except Exception as e: say(step='warn', chunk=k, error=str(e)[:200]); continue
             read.append([round(pos / tts.sr * 1000), c.strip(), 1 if para_end else 0])
-            gp = getattr(tts, 'gaps', (0.28, 0.75)); gap = int(tts.sr * (gp[1] if para_end else gp[0]))
+            gp = getattr(tts, 'gaps', (0.28, 0.75)); gap = int(tts.sr * (gp[1] if para_end else gp[0] + (.3 if c.rstrip().endswith(('?', '!', '"', '”')) else 0)))
             out += [w.astype(np.float32), np.zeros(gap, dtype=np.float32)]; pos += len(w) + gap
             if k % 10 == 0: say(step='progress', n=i, of=len(chs), chunk=k, chunks=len(chunks), chapter=ch['title'])
         out.append(np.zeros(int(tts.sr * 1.2), dtype=np.float32))
