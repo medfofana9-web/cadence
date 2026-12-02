@@ -1804,12 +1804,22 @@ const liveQueue = () => (S.bookQueue || []).filter(b => b.status !== 'removed');
 /** One time (Med, Dec 2026): the Islamic books and their AI-narrated audiobooks are replaced by Muslim Central's lectures. */
 const ISLAMIC_BOOK = /prophet|qur.?an|hadith|companions|muslim women|messenger|salman|nuh.s voyage|full page (fax|photo) print/i;
 async function removeIslamicBooks() {
-  if (!S.user || await kv.get('islamBooksRemoved1', false)) return;
+  if (!S.user || await kv.get('islamBooksRemoved1', false)) return removeAllReadings();
   const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks' && ISLAMIC_BOOK.test(t.album || ''));
   for (const t of gone) await forgetTrack(t.id);
   let q = 0; for (const b of S.bookQueue || []) if (ISLAMIC_BOOK.test((b.name || '') + ' ' + (b.file || '')) && b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
   if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
   await kv.set('islamBooksRemoved1', true); if (gone.length || q) { S.ver++; render(); }
+  await removeAllReadings();
+}
+/** One time (Med, Dec 2026): the other narrated books (The Alchemist and the rest) come out too. */
+async function removeAllReadings() {
+  if (!S.user || await kv.get('readingsRemoved1', false)) return;
+  const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks');
+  for (const t of gone) await forgetTrack(t.id);
+  let q = 0; for (const b of S.bookQueue || []) if (b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
+  if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
+  await kv.set('readingsRemoved1', true); if (gone.length || q) { S.ver++; render(); }
 }
 async function cleanNarrationLeftovers() {
   if (!S.user) return;
