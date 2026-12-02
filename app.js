@@ -301,6 +301,8 @@ async function natCheck() {
     natOff = 0;
   } catch {} finally { natBusy = false; }
 }
+// new songs added on another device show up within a few minutes while the app stays open
+setInterval(() => { if (S.user && !document.hidden && Date.now() - (S.lastDown || 0) > 3 * 60000) syncDown(); }, 60000);
 if (NATIVE) { setInterval(natCheck, 3000); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(natCheck, 300); }); }
 
 /* Live link: the device you're using plays; the others step aside */
@@ -411,7 +413,7 @@ async function boot() {
   // songs that couldn't upload earlier (bad Wi-Fi, signed out) go up on their own
   setInterval(() => autoUpload(), 5 * 60 * 1000);
   setTimeout(autoOffline, 20000); setInterval(autoOffline, 15 * 60 * 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - S.lastSync > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - (S.lastDown || 0) > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
   addEventListener('focus', () => { liveCheck(); liveHello(); pullLight(); });
   window.addEventListener('online', () => { if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -514,7 +516,7 @@ async function syncDown() {
     const st = await cloud.pullState();
     if (st?.data) mergeState(st.data);
     liveStart();
-    const firstSync = !S.lastSync; S.lastSync = Date.now();
+    const firstSync = !S.lastSync; S.lastSync = S.lastDown = Date.now();
     if (firstSync && window.fofDesktop) setTimeout(() => window.fofDesktop.scanNow(), 3000);
     queueStatePush();
     // songs added on this device before signing in go up to the cloud on their own
@@ -2257,10 +2259,16 @@ function prev() {
   if (engine.el.currentTime > 3 || P.idx <= 0) { engine.el.currentTime = 0; return; }
   P.idx--; loadTrack(P.queue[P.idx]);
 }
+/** Play again from exactly where you paused, even if the phone or browser let go of the song meanwhile. */
+function resumePlay() {
+  const t = current(), el = engine.el;
+  if (t && el.paused) { const at = spotNow(); if (at > 1 && !(el.duration && at >= el.duration - 1)) { P.resumeId = t.id; P.resumeAt = at; } }
+  return el.play()?.catch?.(() => {});
+}
 function toggle() {
   if (!current()) { const ids = visible().sort(byAdded).map(t => t.id); if (ids.length) playList(ids, 0, { context: 'Your library' }); return; }
   if (!engine.el.src) return loadTrack(current().id);
-  engine.el.paused ? engine.el.play().catch(() => {}) : engine.el.pause();
+  engine.el.paused ? resumePlay() : engine.el.pause();
 }
 async function advanceTo(id, seconds) {
   const n = peekNext();
@@ -2476,7 +2484,7 @@ for (const el of engine.all) {
           const url = URL.createObjectURL(new Blob([raw], { type }));
           const old = P.objUrls.get(t.id); if (old?.startsWith('blob:')) URL.revokeObjectURL(old);
           P.objUrls.set(t.id, url);
-          if (current()?.id === t.id) { const at = el.currentTime || P.resumeAt || 0; await engine.load(url, { gainDb: gainFor(t), autoplay: true }).catch(() => {}); if (at > 1) P.resumeAt = at; return; }
+          if (current()?.id === t.id) { const at = el.currentTime || spotNow() || 0; if (at > 1) { P.resumeId = t.id; P.resumeAt = at; } await engine.load(url, { gainDb: gainFor(t), autoplay: true }).catch(() => {}); return; }
         } else console.warn('stream', r.status, src.split('?')[0]);
       } catch (e) { console.warn('stream', e); }
     }
@@ -2586,7 +2594,7 @@ async function nativeNowPlaying(t) {
 if (NATIVE) {
   NATIVE.addListener('remote', e => {
     const a = e.action, el = engine.el;
-    if (a === 'play' || a === 'resume') el.play();
+    if (a === 'play' || a === 'resume') resumePlay();
     else if (a === 'pause') el.pause();
     else if (a === 'interrupted') el.interrupted?.();
     else if (a === 'toggle') toggle();
@@ -2633,7 +2641,7 @@ function updateMediaSession(t) {
   // a music app: the lock screen and Control Center show previous / next song. Registering the 10-second skips
   // makes iPhone show those instead, so they are left off.
   const bk = isBook(t), el = engine.el; // books: 15 / 30 second skips on the lock screen, like Audible
-  const h = { play: () => el.play(), pause: () => el.pause(), previoustrack: bk ? null : prev, nexttrack: bk ? null : () => next(), seekto: e => { engine.el.currentTime = e.seekTime; }, seekbackward: bk ? () => { engine.el.currentTime = Math.max(0, engine.el.currentTime - 15); } : null, seekforward: bk ? () => { engine.el.currentTime += 30; } : null };
+  const h = { play: () => resumePlay(), pause: () => el.pause(), previoustrack: bk ? null : prev, nexttrack: bk ? null : () => next(), seekto: e => { engine.el.currentTime = e.seekTime; }, seekbackward: bk ? () => { engine.el.currentTime = Math.max(0, engine.el.currentTime - 15); } : null, seekforward: bk ? () => { engine.el.currentTime += 30; } : null };
   for (const [k, f] of Object.entries(h)) { try { navigator.mediaSession.setActionHandler(k, f); } catch {} }
 }
 
