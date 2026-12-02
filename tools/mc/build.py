@@ -19,6 +19,7 @@ def ms(d):
     try: return int(parsedate_to_datetime(d).timestamp() * 1000)
     except Exception: return 0
 PROPHET = re.compile(r"\b(stor(y|ies)|lives?) of (the )?prophets?\b|\bprophets?\b.*\b(AS|A\.S|alayhis)\b|\bProphet (Adam|Nuh|Noah|Hud|Salih|Ibrahim|Abraham|Lut|Ismail|Ishaq|Yaqub|Yusuf|Joseph|Ayyub|Shuaib|Musa|Moses|Harun|Dawud|David|Sulayman|Sulaiman|Solomon|Ilyas|Yunus|Jonah|Zakariya|Yahya|Isa|Jesus|Idris|Dhul)", re.I)
+NOT_REMINDER = re.compile(r'donat|appeal|fundrais|charity drive|#\s*\d|\b(day|part|episode|ep|lesson|session)\s*\d', re.I)   # ads and parts of longer series
 KHIDR_BY = ['abu-taymiyyah', 'adnaan-menk', 'ali-albarghouthi', 'bilal-assad', 'hatem-al-haj', 'ismail-kamdar', 'majed-mahmoud', 'mohammad-ali-hazratji',
             'mohamad-baajour', 'mohammad-elshinawy', 'mufti-menk', 'muiz-bukhary', 'nadim-bashir', 'nouman-ali-khan', 'riad-ouarzazi', 'shadee-elmasry', 'yasir-qadhi']
 KHIDR = re.compile(r"\b(al[- ]?)?(khidr|khadir|khidir|khizr|khidhr|khadhir)\b", re.I)
@@ -55,7 +56,7 @@ for sp in list(dict.fromkeys(SPEAKERS + KHIDR_BY + TOPIC_BY)):
     if sp not in SPEAKERS: continue
     pro = [e for e in items if PROPHET.search(e['title']) or any(re.search(r'prophet', c, re.I) for c in e['cats'])]
     if sp == 'mufti-menk':   # his short reminders: 10 minutes or less, newest first
-        add('mc-menk-short', 'Short Reminders', [e for e in items if 0 < e['duration'] <= 600], 'menk', -1)
+        add('mc-menk-short', 'Short Reminders', [e for e in items if 0 < e['duration'] <= 600 and not NOT_REMINDER.search(e['title'])], 'menk', -1)
     if sp == 'shady-alsuleiman':
         add('mc-shady-all', 'All Lectures', items, 'shady', -1)                      # newest first
         if pro: add('mc-shady-prophets', 'Stories of the Prophets', pro, 'prophets')
