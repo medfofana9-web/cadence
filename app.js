@@ -1121,7 +1121,7 @@ function continueItems(only) {
       const st = bookStats(k);
       out.push({ at: sp.at, html: contCard({ img: artOf(ch[0], 'full'), book: true, eb: 'Audiobook', t: ch[0].album || ch[0].title, s: `${leftTxt(st.left)} left`, pct: st.pct, act: `data-action="book-play" data-book="${esc(k)}"`, href: `#/book/${encodeURIComponent(k)}` }) });
     }
-    for (const b of S.bookQueue || []) {
+    for (const b of liveQueue()) {
       const p = S.pod.prog['v:' + b.id]; if (!p || b.status === 'done') continue;
       out.push({ at: p.at || 0, html: contCard({ img: b.cover, book: true, eb: 'Audiobook', t: b.name.replace(/\s*\(.*$/, ''), s: `Chapter ${(p.ch || 0) + 1}${p.n ? ' of ' + p.n : ''}`, pct: p.n ? p.ch / p.n * 100 : 0, act: `data-action="read-queued" data-id="${esc(b.id)}"` }) });
     }
@@ -1150,7 +1150,7 @@ function contRow(items) { return items.length ? `<section class="section"><div c
 function homeFiltered(f) {
   if (f === 'all') return contRow(continueItems()) + (books().size ? shelf('Your Books', [...books()].map(bookTile).join(''), { more: 'books' }) : '');
   if (f === 'books') {
-    const bs = [...books()], q = (S.bookQueue || []).filter(b => b.status !== 'done' && !bs.some(([, ch]) => narratingFor(ch[0].album) === b));
+    const bs = [...books()], q = liveQueue().filter(b => b.status !== 'done' && !bs.some(([, ch]) => narratingFor(ch[0].album) === b));
     return contRow(continueItems('books')) + (bs.length || q.length ? `<section class="section"><div class="section-head"><h2>Your Books</h2><a class="see-all" href="#/books">Open Audiobooks</a></div><div class="bk-grid">${bs.map(bookTile).join('')}${q.map(queueTile).join('')}</div></section>`
       : `<div class="empty-state small"><h2>No books yet</h2><p>Add an EPUB or PDF and it becomes an audiobook you can listen to and read along with.</p><a class="btn primary" href="#/books">Go to Audiobooks</a></div>`);
   }
@@ -1798,13 +1798,26 @@ async function replaceOlderReading(t) {
   for (const x of [...S.tracks.values()]) if (x.id !== t.id && x.category === 'Audiobooks' && readBook(x.album) === b && chKey(x.title) === c) await forgetTrack(x.id);
 }
 /** One time: take out the half-finished narration files the Mac picked up as songs, and give the Animals book its real name. */
+const liveQueue = () => (S.bookQueue || []).filter(b => b.status !== 'removed');
+/** One time (Med, Dec 2026): the Islamic books and their AI-narrated audiobooks are replaced by Muslim Central's lectures. */
+const ISLAMIC_BOOK = /prophet|qur.?an|hadith|companions|muslim women|messenger|salman|nuh.s voyage|full page (fax|photo) print/i;
+async function removeIslamicBooks() {
+  if (!S.user || await kv.get('islamBooksRemoved1', false)) return;
+  const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks' && ISLAMIC_BOOK.test(t.album || ''));
+  for (const t of gone) await forgetTrack(t.id);
+  let q = 0; for (const b of S.bookQueue || []) if (ISLAMIC_BOOK.test((b.name || '') + ' ' + (b.file || '')) && b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
+  if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
+  await kv.set('islamBooksRemoved1', true); if (gone.length || q) { S.ver++; render(); }
+}
 async function cleanNarrationLeftovers() {
-  if (!S.user || await kv.get('narrationClean2', false)) return;
+  if (!S.user) return;
+  if (await kv.get('narrationClean2', false)) return removeIslamicBooks();
   const junk = [...S.tracks.values()].filter(t => /\.mp3\.wav$/i.test(t.file || '') || /\.mp3\.wav$/i.test(t.original?.file || ''));
   for (const t of junk) await forgetTrack(t.id);
   const NAMES = { 'animals in the quran tell their stories': ['Animals in the Quran Tell Their Stories', 'Ahmad Bahjat'], 'the early muslim women': ['The Early Muslim Women', 'Abdel-Hamid Eliwa'] };
   for (const t of S.tracks.values()) { const nm = NAMES[readBook(t.album)]; if (nm && t.album !== nm[0]) { Object.assign(t, { album: nm[0], artist: nm[1], albumArtist: nm[1] }); await saveTrack(t); } }
   await kv.set('narrationClean2', true); if (junk.length) { S.ver++; render(); }
+  await removeIslamicBooks();
 }
 async function uploadTrack(t, audioBlob, artBlob) {
   const where = await cloud.uploadFile('audio/' + t.id, audioBlob);
@@ -3589,6 +3602,7 @@ function podLoad(key, fn) {
   fn().catch(e => console.warn('podcasts', e)).finally(() => { PC.loading.delete(key); PC.done = (PC.done || new Set()).add(key); if (S.route === r) render(); });
 }
 function showEps(id) {
+  if (String(id).startsWith('mc-')) { if (!PC.eps.has(id)) loadMC(); return PC.eps.get(id); }
   if (!PC.eps.has(id) && !PC.done?.has('e' + id)) podLoad('e' + id, async () => { const r = await pods.episodes(id); if (r.show) PC.shows.set(id, r.show); r.episodes.forEach(e => S.ext.has(e.id) || null); PC.eps.set(id, r.episodes); });
   return PC.eps.get(id);
 }
@@ -3755,7 +3769,7 @@ function sendBook(f) {
   });
 }
 function bookQueueHtml() {
-  const q = (S.bookQueue || []).filter(b => b.status !== 'done'); if (!q.length) return '';
+  const q = liveQueue().filter(b => b.status !== 'done'); if (!q.length) return '';
   return `<section class="section"><div class="section-head"><h2>Being narrated</h2></div><div class="book-queue">${q.map(b => `<div class="bq"><span class="bq-ic">${icon('book')}</span><span class="bq-main"><b class="ellipsis">${esc(b.name)}</b><span class="muted ellipsis">${esc(b.status === 'waiting' ? 'Waiting for your Mac' : b.status === 'failed' ? 'Your Mac couldn’t narrate this one' : b.line || 'Narrating on your Mac…')} · ${b.voice === 'british' ? 'British voice' : 'American voice'}</span></span></div>`).join('')}</div></section>`;
 }
 /** On the Mac: pick up books sent from other devices and hand them to the narrator. */
@@ -3764,7 +3778,7 @@ let taking = false;
 async function takeBooks() {
   if (!DESK_BOOKS || taking || !S.user) return; taking = true;
   try {
-    for (const b of (S.bookQueue || []).filter(x => x.status === 'waiting')) {
+    for (const b of liveQueue().filter(x => x.status === 'waiting')) {
       const url = await cloud.fileUrl(b.path, b.r2); if (!url) continue;
       const r = await fetch(url); if (!r.ok) continue;
       const buf = await r.arrayBuffer();
@@ -3778,7 +3792,7 @@ async function takeBooks() {
 if (DESK_BOOKS) {
   setInterval(takeBooks, 2 * 60 * 1000); setTimeout(takeBooks, 20000);
   window.fofDesktop.onNarrator?.(st => {
-    const b = (S.bookQueue || []).find(x => x.status === 'narrating' && st.file && (x.file || '') === st.file); if (!b) return;
+    const b = liveQueue().find(x => x.status === 'narrating' && st.file && (x.file || '') === st.file); if (!b) return;
     const line = st.event === 'done' ? '' : st.line || '';
     if (st.event === 'done') Object.assign(b, { status: 'done', at: Date.now() });
     else if (st.event === 'failed') Object.assign(b, { status: 'failed', at: Date.now() });
@@ -3969,13 +3983,13 @@ if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 const coverTried = new Set();
 async function fillCovers() {
   if (!S.user) return;
-  for (const b of (S.bookQueue || []).filter(x => !x.cover && x.status !== 'done' && /\.epub$/i.test(x.file || '') && !coverTried.has(x.id))) {
+  for (const b of liveQueue().filter(x => !x.cover && x.status !== 'done' && /\.epub$/i.test(x.file || '') && !coverTried.has(x.id))) {
     coverTried.add(b.id);
     try { const url = await cloud.fileUrl(b.path, b.r2); if (!url) continue; const info = await epubInfo(new Blob([await (await fetch(url)).arrayBuffer()])); if (info.cover) { b.cover = info.cover; b.at = Date.now(); kv.set('bookQueue', S.bookQueue); queueStatePush(); if (S.route === 'books') render(); } } catch (e) { console.warn('cover', e); }
   }
 }
 async function readQueued(id, buf, play = false) {
-  const b = (S.bookQueue || []).find(x => x.id === id); if (!b) return;
+  const b = liveQueue().find(x => x.id === id); if (!b) return;
   const isPdf = /\.pdf$/i.test(b.file || ''); if (!isPdf && !/\.epub$/i.test(b.file || '')) return toast('Reading before narration works for EPUB and PDF books');
   toast('Opening the book…');
   try {
@@ -4154,7 +4168,7 @@ async function goBookmark(id, at) {
 /** Switch narrator for a book that's playing in the app's own voice. */
 function rdVoice() {
   if (!RD.v) return toast('This book was narrated on your Mac in its voice');
-  const b = (S.bookQueue || []).find(x => x.id === RD.v.list[0].id.split(':')[0]), cur = RD.v.voice || 'american';
+  const b = liveQueue().find(x => x.id === RD.v.list[0].id.split(':')[0]), cur = RD.v.voice || 'american';
   sheet(`<h2>Narrator</h2><div class="voice-pick">${[['american', 'Deep American voice'], ['british', 'Deep British voice']].map(([k, l]) => `<button class="btn ${k === cur ? 'primary' : ''}" data-v="${k}">${k === cur ? icon('check') : ''}${l}</button>`).join('')}</div>${b && b.status === 'narrating' ? '<p class="muted" style="font-size:13px;margin:10px 0 0">Your Mac already started narrating this book, so its saved chapters keep the first voice. Playback here switches right away.</p>' : ''}`, el => {
     el.querySelectorAll('[data-v]').forEach(x => x.onclick = () => {
       closeSheet(); const v = x.dataset.v; RD.v.voice = v;
@@ -4273,8 +4287,8 @@ function rdLook() {
 const BOOK_HOW = `Tap <b>Add a book</b> and pick an EPUB or PDF, on your iPhone or your Mac. Your Mac reads it aloud chapter by chapter in the background, and the chapters show up here on all your devices. EPUB files sound best.`;
 /** A book still being narrated on the Mac (matched to the queue item by its title). */
 const qKey = s => fold(String(s || '').replace(/\(.*?\)/g, '').replace(/^the /i, '')).replace(/[^a-z0-9]/g, '').slice(0, 24);
-function bookRecord(album) { const k = qKey(album); return (S.bookQueue || []).find(b => qKey(b.name).startsWith(k) || k.startsWith(qKey(b.name))); }
-function narratingFor(album) { const k = qKey(album); return (S.bookQueue || []).find(b => b.status !== 'done' && b.status !== 'failed' && (qKey(b.name).startsWith(k) || k.startsWith(qKey(b.name)))); }
+function bookRecord(album) { const k = qKey(album); return liveQueue().find(b => qKey(b.name).startsWith(k) || k.startsWith(qKey(b.name))); }
+function narratingFor(album) { const k = qKey(album); return liveQueue().find(b => b.status !== 'done' && b.status !== 'failed' && (qKey(b.name).startsWith(k) || k.startsWith(qKey(b.name)))); }
 const ofTotal = line => +((/of (\d+)/.exec(line || '') || [])[1] || 0);
 const readyTxt = (ch, q) => { const n = ofTotal(q?.line); return n ? `${ch.length} of ${n} chapters ready` : `${ch.length} chapter${ch.length === 1 ? '' : 's'} ready`; };
 const pctOf = line => { const m = /Chapter (\d+) of (\d+)/.exec(line || ''); return m ? Math.round((+m[1] - 1) / +m[2] * 100) : 0; };
@@ -4310,7 +4324,7 @@ const STORIES = [
 function storyOwned(x) {
   const fit = s => x.m.test(s || '') && (!x.by || x.by.test(s || ''));
   for (const [k, ch] of books()) if (fit(`${ch[0].album} ${ch[0].artist}`) || (S.storyIds || {})[x.id] === k) return { kind: 'book', k, ch };
-  for (const b of S.bookQueue || []) if (b.story === x.id || (!b.story && fit(`${b.name} ${b.file}`))) return { kind: 'queue', b };
+  for (const b of liveQueue()) if (b.story === x.id || (!b.story && fit(`${b.name} ${b.file}`))) return { kind: 'queue', b };
   return null;
 }
 function storyTile(x) {
@@ -4333,7 +4347,41 @@ function storyCover(x) {
   g.fillStyle = x.f; g.font = '24px -apple-system,system-ui,sans-serif'; g.fillText(x.a, 32, 560);
   return c.toDataURL('image/jpeg', .85);
 }
+/* Muslim Central: human-voiced lectures, free, streamed from their podcast feeds (catalog rebuilt daily by tools/mc/build.py). */
+const MC_RAW = 'https://raw.githubusercontent.com/medfofana9-web/cadence/main/lib/muslimcentral.json';
+const MC_ORDER = ['mc-shady-prophets', 'mc-mufti-menk-prophets', 'mc-yasir-qadhi-prophets', 'mc-sulaimaan-ravat-prophets', 'mc-quran-weekly-prophets', 'mc-mohammed-faqih-prophets', 'mc-ali-albarghouthi-prophets', 'mc-hasan-ali-prophets', 'mc-riad-ouarzazi-prophets', 'mc-abdul-nasir-jangda-prophets', 'mc-yusuf-estes-prophets'];
+let mcList = null, mcLoading = null;
+function mcUse(cat) {
+  mcList = cat.series.map(x => {
+    const sh = { id: x.id, title: x.group === 'prophets' ? `Stories of the Prophets · ${x.author}` : `${x.author}: ${x.title}`, author: x.author, art: x.art, feed: '' };
+    PC.shows.set(x.id, sh);
+    PC.eps.set(x.id, x.episodes.map(e => ({ id: e.id, ext: true, kind: 'episode', title: e.title, artist: x.author, album: sh.title, showId: x.id, art: x.art, url: e.url,
+      fileExt: 'mp3', duration: e.duration, date: e.date, about: '', category: 'Podcast' })));
+    PC.done = (PC.done || new Set()).add('e' + x.id);
+    return { ...x, sh };
+  });
+}
+function loadMC() {
+  if (mcLoading) return mcLoading;
+  return mcLoading = (async () => {
+    const c = await kv.get('mcCatalog', null); if (c) { mcUse(c); render(); }
+    for (const u of [MC_RAW + '?t=' + Math.floor(Date.now() / 36e5), 'lib/muslimcentral.json']) {
+      try { const r = await fetch(u); if (!r.ok) continue; const j = await r.json(); if (!c || j.built > c.built) { kv.set('mcCatalog', j); mcUse(j); render(); } return; } catch {}
+    }
+  })().finally(() => { setTimeout(() => { mcLoading = null; }, 36e5); });
+}
+function mcTile(x) {
+  const n = x.episodes.length, h = Math.round(x.episodes.reduce((a, e) => a + (e.duration || 0), 0) / 3600);
+  return `<a class="pod-show mc-tile" href="#/show/${esc(x.id)}"><img loading="lazy" src="${esc(x.art)}" alt=""><div class="t ellipsis">${esc(x.group === 'prophets' ? x.author : x.title)}</div><div class="a ellipsis">${n} lectures${h ? ' · ' + h + ' hr' : ''}</div></a>`;
+}
 function storiesShelf() {
+  if (!mcList) { loadMC(); return `<section class="section"><div class="section-head"><h2>Stories of the Prophets</h2></div><div class="pod-loading">Loading from Muslim Central…</div></section>`; }
+  const pro = mcList.filter(x => x.group === 'prophets').sort((a, b) => (MC_ORDER.indexOf(a.id) + 1 || 99) - (MC_ORDER.indexOf(b.id) + 1 || 99));
+  const shady = mcList.filter(x => x.author.toLowerCase().includes('shady'));
+  return `<section class="section"><div class="section-head"><div><h2>Stories of the Prophets</h2><div class="section-sub">Every series on Muslim Central, from Adam to Isa (AS)</div></div></div><div class="shelf">${pro.map(mcTile).join('')}</div></section>
+    <section class="section"><div class="section-head"><div><h2>Shaykh Shady Alsuleiman</h2><div class="section-sub">His lectures on Muslim Central, newest first</div></div></div><div class="shelf">${shady.sort((a, b) => a.id === 'mc-shady-all' ? -1 : 1).map(mcTile).join('')}</div></section>`;
+}
+function oldStoriesShelf() {
   return `<section class="section st-shelf"><div class="section-head"><div><h2>Islamic Stories</h2><div class="section-sub">The prophets, the Quran’s stories, the Seerah, the Companions and the women around the Prophet ﷺ</div></div></div><div class="shelf st-row">${STORIES.filter(x => !x.kids).map(storyTile).join('')}</div></section>
     <section class="section st-shelf"><div class="section-head"><div><h2>For Young Listeners</h2><div class="section-sub">Simple stories for bedtime</div></div><button class="pill-btn st-bed" data-action="bedtime">${icon('moon')}Bedtime</button></div><div class="shelf st-row">${STORIES.filter(x => x.kids).map(storyTile).join('')}</div></section>`;
 }
@@ -4365,7 +4413,7 @@ async function storyGet(id) {
 VIEWS.books = () => {
   setTimeout(fillCovers, 300);
   const all = [...books()].map(([k, ch]) => [k, ch, bookSpot(k)]);
-  const pending = (S.bookQueue || []).filter(b => b.status !== 'done' && !all.some(([, ch]) => narratingFor(ch[0].album) === b));
+  const pending = liveQueue().filter(b => b.status !== 'done' && !all.some(([, ch]) => narratingFor(ch[0].album) === b));
   const add = `<button class="pill-btn bk-add" data-action="add-book">${icon('plus')}Add a book</button>`;
   if (!all.length && !pending.length) return `<div class="page-head"><h1>Audiobooks</h1></div><div class="empty-state book-empty">${icon('book')}<h2>Your own audiobooks</h2><p>${BOOK_HOW}</p><button class="btn primary" data-action="add-book">${icon('plus')}Add a book</button></div>${storiesShelf()}`;
   const going = all.filter(x => x[2]?.started && !x[2].finished).sort((a, b) => b[2].at - a[2].at);
