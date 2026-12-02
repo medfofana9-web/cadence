@@ -54,6 +54,8 @@ for sp in list(dict.fromkeys(SPEAKERS + KHIDR_BY + TOPIC_BY)):
         if m: topic[k][sp] = (name, art, m)
     if sp not in SPEAKERS: continue
     pro = [e for e in items if PROPHET.search(e['title']) or any(re.search(r'prophet', c, re.I) for c in e['cats'])]
+    if sp == 'mufti-menk':   # his short reminders: 10 minutes or less, newest first
+        add('mc-menk-short', 'Short Reminders', [e for e in items if 0 < e['duration'] <= 600], 'menk', -1)
     if sp == 'shady-alsuleiman':
         add('mc-shady-all', 'All Lectures', items, 'shady', -1)                      # newest first
         if pro: add('mc-shady-prophets', 'Stories of the Prophets', pro, 'prophets')
