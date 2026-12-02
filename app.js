@@ -400,6 +400,7 @@ async function boot() {
   window.addEventListener('hashchange', route);
   route();
   S.bootDone = true;
+  removeAllReadings().catch(e => console.warn('readings', e));
   setTimeout(() => { if (S.lastSync) cleanNarrationLeftovers().catch(e => console.warn('clean', e)); else setTimeout(() => cleanNarrationLeftovers().catch(() => {}), 90000); }, 20000);
   warmThumbs();
   updateModes();
@@ -501,6 +502,9 @@ async function syncDown() {
         await cloud.fileUrls(needArt.filter(id => !isR2(id)).map(id => 'art/' + id));
         changed = true; cacheCloudArt(needArt);
       }
+      // Anything this device got from the cloud that the cloud no longer has was removed on another device, so it goes here too
+      const inCloud = new Set(rows.filter(r => !r.deleted).map(r => r.id));
+      if (rows.length >= 20) for (const t of [...S.tracks.values()]) if (t.cloud && !inCloud.has(t.id) && Date.now() - (t.addedAt || 0) > 600000) { await removeLocal(t.id); changed = true; }
       if (changed) { S.indexDirty = true; bgRender(); }
     }
     const pls = await cloud.pullPlaylists();
@@ -1814,12 +1818,13 @@ async function removeIslamicBooks() {
 }
 /** One time (Med, Dec 2026): the other narrated books (The Alchemist and the rest) come out too. */
 async function removeAllReadings() {
-  if (!S.user || await kv.get('readingsRemoved1', false)) return;
+  // readingsRemoved2 (Dec 2026): also runs when the iPhone isn't signed in, and right at startup, so no device keeps the old books
+  if (await kv.get('readingsRemoved2', false)) return;
   const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks');
   for (const t of gone) await forgetTrack(t.id);
   let q = 0; for (const b of S.bookQueue || []) if (b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
   if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
-  await kv.set('readingsRemoved1', true); if (gone.length || q) { S.ver++; render(); }
+  await kv.set('readingsRemoved1', true); await kv.set('readingsRemoved2', true); if (gone.length || q) { S.ver++; render(); }
 }
 async function cleanNarrationLeftovers() {
   if (!S.user) return;
