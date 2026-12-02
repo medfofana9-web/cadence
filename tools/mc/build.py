@@ -42,37 +42,7 @@ for sp in SPEAKERS:
         add('mc-shady-all', 'All Lectures', items, 'shady', -1)                      # newest first
         if pro: add('mc-shady-prophets', 'Stories of the Prophets', pro, 'prophets')
     elif pro: add('mc-' + sp + '-prophets', 'Stories of the Prophets', pro, 'prophets')
-# Summaries and transcripts Muslim Central publishes for its lectures (fetched once each, kept in lib/mctext/)
-import os
-os.makedirs('lib/mctext', exist_ok=True)
-def get_text(u):
-    try: return urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=60).read().decode('utf-8', 'replace')
-    except Exception as e: return None if getattr(e, 'code', 0) == 404 else ''
-def cues(srt):
-    out = []
-    for block in re.split(r'\n\s*\n', srt.replace('\r', '')):
-        m = re.search(r'(\d+):(\d+):(\d+)[,.](\d+)\s*-->', block)
-        if not m: continue
-        txt = ' '.join(l.strip() for l in block.split('\n')[block.split('\n').index(next(l for l in block.split('\n') if '-->' in l)) + 1:] if l.strip())
-        if txt: out.append([((int(m[1]) * 60 + int(m[2])) * 60 + int(m[3])) * 1000 + int(m[4][:3].ljust(3, '0')), txt])
-    lines, cur = [], None   # join short cues into sentences, so the transcript reads like text
-    for ms, t in out:
-        if cur and not re.search(r'[.!?]["”’]?$', cur[1]) and len(cur[1]) < 240: cur[1] += ' ' + t
-        else: cur = [ms, t]; lines.append(cur)
-    return lines
-fetched = skipped = 0
-for sr in out:
-    for e in sr['episodes']:
-        f = f"lib/mctext/{e['id'][4:]}.json"
-        if os.path.exists(f): e['tx'] = 1; continue
-        if fetched >= int(os.environ.get('MC_TEXT_MAX', '700')): skipped += 1; continue
-        base = re.sub(r'^https://podcasts\.muslimcentral\.com/', '', e['url']).rsplit('.', 1)[0]
-        sm = get_text(f'https://summaries.muslimcentral.com/{base}.txt'); tx = get_text(f'https://text.muslimcentral.com/{base}.srt'); fetched += 1
-        lines = cues(tx) if tx else []
-        if (sm and sm.strip()) or lines:
-            json.dump({'sum': (sm or '').strip(), 'tx': lines}, open(f, 'w'), separators=(',', ':'), ensure_ascii=False); e['tx'] = 1
-        if fetched % 50 == 0: print('text', fetched, flush=True)
-print('text fetched', fetched, 'skipped for next run', skipped, 'with text', sum(1 for sr in out for e in sr['episodes'] if e.get('tx')))
+# (Summaries and transcripts are fetched by the app itself: Muslim Central serves them to apps, not to this build server.)
 json.dump({'built': int(time.time() * 1000), 'series': out}, open('lib/muslimcentral.json', 'w'), separators=(',', ':'))
 print('\n'.join(report))
 for s in out: print(s['group'], s['id'], len(s['episodes']), s['author'], '|', s['title'], '|', s['episodes'][0]['title'][:70])

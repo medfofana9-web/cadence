@@ -2717,6 +2717,7 @@ async function renderPanel() {
     $('#lyrics-return').hidden = true; return;
   }
   if (isBook(t)) return bookTextPanel(t, box);
+  if (t.kind === 'episode' && String(t.showId || '').startsWith('mc-')) return mcTextPanel(t, box);
   if (t.kind === 'episode') { box.innerHTML = `<div class="lyrics plain pod-notes"><h3>${esc(t.title)}</h3><p>${esc((t.about || '').replace(/<[^>]+>/g, ' ')) || 'No show notes.'}</p></div>`; $('#lyrics-return').hidden = true; return; }
   if (!P.lyrics || P.lyrics.id !== t.id) {
     box.innerHTML = `<div class="lyrics-skel">${'<i></i>'.repeat(6)}</div>`;
@@ -2733,6 +2734,57 @@ async function renderPanel() {
   else box.innerHTML = `<div class="lyrics-empty"><h2>No lyrics</h2><p>${P.lyrics.offline ? 'You’re offline. Lyrics load when you’re back online.' : P.lyrics.reason === 'hidden' ? 'You hid the lyrics for this song.' : t.category !== 'Music' ? 'Lyrics are only looked up for music.' : P.lyrics.reason === 'unknown' ? 'Add the artist in Edit info so the right lyrics can be found.' : P.lyrics.reason === 'length' ? 'Lyrics exist, but your file’s length is too different from the released song to match them safely.' : 'No lyrics found for this exact song.'}</p>${P.lyrics.reason === 'hidden' ? '<button class="pill-btn" data-action="lyr-retry">Look again</button>' : ''}</div>`;
   $('#lyrics-return').hidden = true;
   if (P.lyrics.lines) syncLyrics(engine.el.currentTime, true);
+}
+/** Muslim Central publishes an AI summary (.txt) and a transcript (.srt) beside each lecture's audio. */
+async function mcGet(url) {
+  const H = window.Capacitor?.Plugins?.CapacitorHttp;   // the iPhone app reads them like any podcast app
+  try {
+    if (H) { const r = await H.get({ url, responseType: 'text' }); return r.status < 400 && typeof r.data === 'string' ? r.data : ''; }
+    const r = await fetch(url, { referrerPolicy: 'no-referrer' }); return r.ok ? await r.text() : '';
+  } catch { return null; }
+}
+function srtLines(srt) {
+  const cues = [];
+  for (const b of srt.replace(/\r/g, '').split(/\n\s*\n/)) {
+    const ls = b.split('\n'), k = ls.findIndex(l => l.includes('-->')); if (k < 0) continue;
+    const m = /(\d+):(\d+):(\d+)[,.](\d+)/.exec(ls[k]); const txt = ls.slice(k + 1).map(l => l.trim()).filter(Boolean).join(' ');
+    if (m && txt) cues.push([((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 + +m[4].slice(0, 3).padEnd(3, '0'), txt]);
+  }
+  const out = []; let cur = null;   // short caption pieces joined into sentences
+  for (const [ms, x] of cues) { if (cur && !/[.!?]["”’]?$/.test(cur[1]) && cur[1].length < 240) cur[1] += ' ' + x; else out.push(cur = [ms, x]); }
+  return out;
+}
+async function mcFetchText(t) {
+  const base = String(t.url || '').replace(/^https?:\/\/podcasts\.muslimcentral\.com\//, '').replace(/\.[a-z0-9]+$/i, ''); if (!base || base === t.url) return null;
+  const [sum, srt] = await Promise.all([mcGet(`https://summaries.muslimcentral.com/${base}.txt`), mcGet(`https://text.muslimcentral.com/${base}.srt`)]);
+  if (sum === null && srt === null) return null;
+  return { sum: (sum || '').trim(), tx: srt ? srtLines(srt) : [] };
+}
+/** Muslim Central lectures: their summary, then the transcript lighting up as he speaks. */
+const mcText = new Map();
+async function mcTextPanel(t, box) {
+  $('#lyrics-return').hidden = true;
+  const key = t.id.slice(4);
+  if (!mcText.has(key)) {
+    box.innerHTML = `<div class="lyrics-skel">${'<i></i>'.repeat(6)}</div>`;
+    let d = await kv.get('mct:' + key, null);
+    if (!d) { d = await mcFetchText(t); if (d && (d.sum || d.tx.length)) kv.set('mct:' + key, d); }
+    mcText.set(key, d);
+    if (current()?.id !== t.id || P.panel !== 'lyrics') return;
+  }
+  const d = mcText.get(key);
+  if (!d || (!d.sum && !d.tx?.length)) { P.lyrics = null; box.innerHTML = `<div class="lyrics plain pod-notes"><h3>${esc(t.title)}</h3><p>${window.Capacitor?.Plugins?.CapacitorHttp ? 'Muslim Central hasn’t published a summary or transcript for this lecture yet.' : 'The summary and transcript open in the Fof Music iPhone app. Muslim Central doesn’t let web pages load them.'}</p></div>`; return; }
+  if (P.lyrics?.id !== t.id || !box.querySelector('.mc-text')) {
+    const lines = (d.tx || []).map(([ms, text]) => ({ t: ms / 1000, text }));
+    P.lyrics = lines.length ? { id: t.id, book: true, lines } : null; P.lyricLine = -1;
+    const sum = (d.sum || '').split(/\n{2,}|\n(?=[A-Z•-])/).map(x => x.trim()).filter(Boolean).map(x => `<p>${esc(x)}</p>`).join('');
+    let html = '', para = [];
+    lines.forEach((x, i) => { para.push(`<span data-t="${x.t}" data-i="${i}">${esc(x.text)}</span>`); if (para.length >= 5) { html += `<p>${para.join(' ')}</p>`; para = []; } });
+    if (para.length) html += `<p>${para.join(' ')}</p>`;
+    box.innerHTML = `<div class="lyrics book-text mc-text" id="lyrics"><div class="bt-head">${esc(t.title)}</div>${sum ? `<div class="mc-sum"><div class="mc-label">Summary</div>${sum}</div>` : ''}${html ? `<div class="mc-label">Transcript</div>${html}` : ''}<div class="lyrics-credit">Summary and transcript from Muslim Central${html ? ' · tap a line to jump there' : ''}</div></div>`;
+    box.querySelectorAll('.mc-text span[data-t]').forEach(sp => sp.addEventListener('click', () => { engine.el.currentTime = +sp.dataset.t; }));
+  }
+  if (P.lyrics) syncLyrics(engine.el.currentTime, true);
 }
 /** Audiobooks: the Lyrics button shows the chapter's words, lighting up each sentence as it's read (like Apple Podcasts transcripts). */
 const bookTagTried = new Set();
