@@ -20,7 +20,7 @@ try {
   const r = await fetch(`${SB}/rest/v1/app_reports?select=*&created_at=gt.${since}&order=created_at.desc&limit=500`, { headers: { apikey: KEY, Authorization: 'Bearer ' + KEY } });
   if (!r.ok) throw new Error(`reports ${r.status} ${(await r.text()).slice(0, 200)}`);
   const by = new Map();
-  for (const x of await r.json()) { const g = by.get(x.sig) || { ...x, n: 0, where: new Set(), versions: new Set() }; g.n++; g.where.add(x.platform); g.versions.add(x.version.slice(0, 8)); by.set(x.sig, g); }
+  for (const x of await r.json()) { if (x.kind === 'test') continue; const g = by.get(x.sig) || { ...x, n: 0, where: new Set(), versions: new Set() }; g.n++; g.where.add(x.platform); g.versions.add(x.version.slice(0, 8)); by.set(x.sig, g); }
   for (const g of by.values()) add(`[report] ${g.message}`, [`**Seen ${g.n}× in the last ${HOURS} h** on ${[...g.where].join(', ')} · versions ${[...g.versions].join(', ')}`,
     `Kind: ${g.kind} · screen: \`${g.route || '-'}\` · online: ${g.online} · signed in: ${g.signed_in}`, g.detail ? '```\n' + g.detail + '\n```' : '', `Signature: \`${g.sig}\``].filter(Boolean).join('\n\n'));
 } catch (e) { add('[health] Problem reports could not be read', String(e.message || e)); }
