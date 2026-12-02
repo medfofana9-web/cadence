@@ -6,7 +6,7 @@
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync } from 'fs';
 
-const SITE = 'https://medfofana9-web.github.io/cadence/';
+const SITE = process.env.SITE || 'https://medfofana9-web.github.io/cadence/';
 const RAW = 'https://raw.githubusercontent.com/medfofana9-web/cadence/main/';
 const HOURS = Number(process.env.HOURS || 2);
 const cfg = readFileSync('config.js', 'utf8');
