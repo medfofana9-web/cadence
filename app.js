@@ -4370,16 +4370,16 @@ function loadMC() {
     }
   })().finally(() => { setTimeout(() => { mcLoading = null; }, 36e5); });
 }
-function mcTile(x) {
+function mcTile(x, byTitle) {
   const n = x.episodes.length, h = Math.round(x.episodes.reduce((a, e) => a + (e.duration || 0), 0) / 3600);
-  return `<a class="pod-show mc-tile" href="#/show/${esc(x.id)}"><img loading="lazy" src="${esc(x.art)}" alt=""><div class="t ellipsis">${esc(x.group === 'prophets' ? x.author : x.title)}</div><div class="a ellipsis">${n} lectures${h ? ' · ' + h + ' hr' : ''}</div></a>`;
+  return `<a class="pod-show mc-tile" href="#/show/${esc(x.id)}"><img loading="lazy" src="${esc(x.art)}" alt=""><div class="t ellipsis">${esc(x.group === 'prophets' && !byTitle ? x.author : x.title)}</div><div class="a ellipsis">${n} lectures${h ? ' · ' + h + ' hr' : ''}</div></a>`;
 }
 function storiesShelf() {
   if (!mcList) { loadMC(); return `<section class="section"><div class="section-head"><h2>Stories of the Prophets</h2></div><div class="pod-loading">Loading from Muslim Central…</div></section>`; }
   const pro = mcList.filter(x => x.group === 'prophets').sort((a, b) => (MC_ORDER.indexOf(a.id) + 1 || 99) - (MC_ORDER.indexOf(b.id) + 1 || 99));
   const shady = mcList.filter(x => x.author.toLowerCase().includes('shady'));
   return `<section class="section"><div class="section-head"><div><h2>Stories of the Prophets</h2><div class="section-sub">Every series on Muslim Central, from Adam to Isa (AS)</div></div></div><div class="shelf">${pro.map(mcTile).join('')}</div></section>
-    <section class="section"><div class="section-head"><div><h2>Shaykh Shady Alsuleiman</h2><div class="section-sub">His lectures on Muslim Central, newest first</div></div></div><div class="shelf">${shady.sort((a, b) => a.id === 'mc-shady-all' ? -1 : 1).map(mcTile).join('')}</div></section>`;
+    <section class="section"><div class="section-head"><div><h2>Shaykh Shady Alsuleiman</h2><div class="section-sub">His lectures on Muslim Central, newest first</div></div></div><div class="shelf">${shady.sort((a, b) => a.id === 'mc-shady-all' ? -1 : 1).map(x => mcTile(x, true)).join('')}</div></section>`;
 }
 function oldStoriesShelf() {
   return `<section class="section st-shelf"><div class="section-head"><div><h2>Islamic Stories</h2><div class="section-sub">The prophets, the Quran’s stories, the Seerah, the Companions and the women around the Prophet ﷺ</div></div></div><div class="shelf st-row">${STORIES.filter(x => !x.kids).map(storyTile).join('')}</div></section>
@@ -4492,7 +4492,7 @@ VIEWS.show = () => {
   if (!sh) return `${back()}<div class="pod-loading">Loading…</div>`;
   const f = following(id);
   return `${back()}<div class="pod-head"><img src="${esc(sh.art)}" alt=""><div><h1>${esc(sh.title)}</h1><div class="muted">${esc(sh.author)}</div>
-      <div class="pod-head-actions">${eps?.length ? `<button class="btn primary" data-action="pod-play" data-id="${esc(eps.find(e => !S.pod.prog[e.id]?.done)?.id || eps[0].id)}">${icon('play')}${S.pod.prog[eps[0].id] ? 'Resume' : 'Latest Episode'}</button>` : ''}
+      <div class="pod-head-actions">${eps?.length ? `<button class="btn primary" data-action="pod-play" data-id="${esc(eps.find(e => !S.pod.prog[e.id]?.done)?.id || eps[0].id)}">${icon('play')}${S.pod.prog[eps[0].id] || eps.some(e => S.pod.prog[e.id]) ? 'Resume' : /^mc-.*prophets$/.test(id) ? 'Play from the Start' : 'Latest Episode'}</button>` : ''}
       <button class="btn" data-action="pod-follow" data-id="${esc(id)}">${f ? icon('check') + 'Following' : icon('plus') + 'Follow'}</button></div></div></div>
     <section class="section"><div class="section-head"><h2>Episodes</h2></div>${!eps ? '<div class="pod-loading">Loading episodes…</div>' : eps.length ? `<div class="pod-eps">${eps.map(e => epRow(e, { art: false })).join('')}</div>` : '<p class="muted pod-none">This show’s episodes aren’t available right now.</p>'}</section>`;
 };
@@ -4539,7 +4539,7 @@ async function podDownload(id) {
   toast('Saving episode…');
   try {
     if (NATIVE) { const r = await NATIVE.download({ url: t.url, name: 'pod-' + id.slice(4) + '.' + (t.fileExt || 'mp3') }); t.path = r.path; }
-    else { const b = await fetch(t.url.replace(/^http:/, 'https:')).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }); await db.put('audio', id, b); t.local = true; }
+    else { const b = await fetch(t.url.replace(/^http:/, 'https:'), /muslimcentral\.com\//.test(t.url) ? { referrerPolicy: 'no-referrer' } : {}).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }); await db.put('audio', id, b); t.local = true; }
     saveExt(t); toast('Saved for offline'); render();
   } catch (e) { console.warn(e); toast(NATIVE ? 'Couldn’t save this episode. Try again.' : 'This show only saves for offline in the iPhone app'); }
 }
