@@ -2277,7 +2277,7 @@ function prev() {
 /** Play again from exactly where you paused, even if the phone or browser let go of the song meanwhile. */
 function resumePlay() {
   const t = current(), el = engine.el;
-  if (t && el.paused) { const at = spotNow(); if (at > 1 && !(el.duration && at >= el.duration - 1)) { P.resumeId = t.id; P.resumeAt = at; } }
+  if (t && el.paused) { const at = spotNow(); if (at > 1 && !(el.duration && at >= el.duration - 1)) { P.resumeId = t.id; P.resumeAt = at; if (Math.abs((el.currentTime || 0) - at) > 2) { try { el.currentTime = at; } catch {} } } }
   return el.play()?.catch?.(() => {});
 }
 function toggle() {
