@@ -520,6 +520,7 @@ async function syncDown() {
     // songs added on this device before signing in go up to the cloud on their own
     if ([...S.tracks.values()].some(t => t.local && !t.cloud) && !uploading) await uploadLocal({ quiet: true });
     migrateToR2();
+    setTimeout(pullIncoming, 4000);
     if (!artRepaired) { artRepaired = true; repairArt(); }
     checkLibraryFailed = !rows;
   } catch (e) { checkLibraryFailed = true; syncFailed(e); }
@@ -1689,6 +1690,8 @@ async function filesFromDrop(dt) {
   if (entries.length) for (const e of entries) await walk(e); else out.push(...dt.files);
   return out;
 }
+// a step that talks to the internet can hang forever (often after the Mac wakes from sleep); give up on it after a while
+const within = (p, ms, fallback) => Promise.race([Promise.resolve(p).catch(() => fallback), new Promise(r => setTimeout(() => r(fallback), ms))]);
 async function importFiles(files, { retry = false, background = false } = {}) {
   const audio = files.filter(f => meta.AUDIO_EXT.test(f.name) || f.type.startsWith('audio/'));
   if (!audio.length) { toast(files.length ? 'No songs found there. Fof Music reads MP3, M4A, AAC, FLAC and WAV.' : 'Nothing selected'); return; }
@@ -1704,10 +1707,10 @@ async function importFiles(files, { retry = false, background = false } = {}) {
   await Promise.all(Array.from({ length: IS_IOS ? 3 : 6 }, async () => {
     while (queue.length && !IMP.cancel) {
       const j = queue.shift();
-      try { const r = await importOne(j, known); if (r === 'skip') IMP.skipped++; else { IMP.added++; if (r === 'maybe') IMP.maybeDup++; } }
+      try { const r = await Promise.race([importOne(j, known), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 5 * 60 * 1000))]); if (r === 'skip') IMP.skipped++; else { IMP.added++; if (r === 'maybe') IMP.maybeDup++; } }
       catch (e) {
         console.error(e); IMP.failed++; j.state = 'error';
-        j.status = isQuotaError(e) ? 'Out of space' : e.message === 'unplayable' ? 'Can’t play this format' : e.message === 'empty' ? 'Empty or broken file' : 'Couldn’t read this file';
+        j.status = isQuotaError(e) ? 'Out of space' : e.message === 'unplayable' ? 'Can’t play this format' : e.message === 'empty' ? 'Empty or broken file' : e.message === 'slow' ? 'Took too long · will try again' : 'Couldn’t read this file';
         updateImportRow(j);
         if (isQuotaError(e)) { IMP.cancel = true; quotaWarning(); }
       }
@@ -1756,11 +1759,11 @@ async function importOne(j, known) {
   let artBlob = tags.picture?.size > 2000 ? tags.picture : null;
   if (S.settings.autoFix && t.category === 'Music' && (!reliable || !artBlob)) {
     j.status = 'Identifying'; updateImportRow(j);
-    const found = await findSong({ title: t.title, artist: t.artist }, { blob: f, duration: t.duration }).catch(() => null);
+    const found = await within(findSong({ title: t.title, artist: t.artist }, { blob: f, duration: t.duration }), 30000, null);
     if (found) {
       if (!reliable) Object.assign(t, { title: found.title, artist: meta.tidyArtist(found.artist), album: found.album || t.album });
       Object.assign(t, { genre: t.genre || found.genre || '', year: t.year || found.year || '', explicit: found.explicit, matched: true, matchedVia: found.via });
-      if (!artBlob || !reliable) artBlob = await fetchFirstImage(found.artUrls) || artBlob;
+      if (!artBlob || !reliable) artBlob = await within(fetchFirstImage(found.artUrls), 20000, null) || artBlob;
     }
   }
   if (!artBlob) { artBlob = await meta.makeCover(t.title, t.artist, t.category); t.designedCover = true; }
@@ -1775,7 +1778,7 @@ async function importOne(j, known) {
   Object.assign(j, { title: t.title, artist: t.artist, art: artOf(t) });
   if (S.user) {
     j.status = 'Uploading'; updateImportRow(j);
-    try { await uploadTrack(t, f, artBlob); } catch (e) { syncFailed(e); j.state = 'done'; j.status = 'Added · upload later'; updateImportRow(j); return t.maybeDupOf ? 'maybe' : 'ok'; }
+    try { await Promise.race([uploadTrack(t, f, artBlob), new Promise((_, no) => setTimeout(() => no(new Error('upload timed out')), 3 * 60 * 1000))]); } catch (e) { syncFailed(e); j.state = 'done'; j.status = 'Added · upload later'; updateImportRow(j); return t.maybeDupOf ? 'maybe' : 'ok'; }
   }
   j.state = 'done'; j.status = t.maybeDupOf ? 'Added · possible duplicate' : S.user ? 'Added · in your cloud' : 'Added'; updateImportRow(j);
   return t.maybeDupOf ? 'maybe' : 'ok';
@@ -3263,6 +3266,7 @@ document.addEventListener('click', async e => {
       case 'get-go': return getGo(a.dataset.k, a.dataset.q);
       case 'want-share': return navigator.share?.({ title: 'Songs I want', text: wants().filter(w => !w.arrived).map(w => `${w.artist} – ${w.title}`).join('\n') }).catch(() => {});
       case 'shazam-help': return shazamHelp();
+      case 'connect-mac': return connectMac();
       case 'dz-preview': return dzPreview(a);
       case 'dc-type': DC.type = id; DC.results = null; render(); return dcSearch();
       case 'yt': { e.stopPropagation(); dzStop(false); const url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(a.dataset.q + ' official video'); if (IN_APP) location.href = url; else window.open(url, '_blank', 'noopener'); return; }
@@ -5683,11 +5687,21 @@ function releaseCard(a) { return `<a class="dc-card" href="#/dz-album/${a.id}"><
 /* ---------- ways in ---------- */
 function waysCard() {
   return `<section class="section"><div class="section-head"><h2>Ways to add songs</h2></div><div class="settings-group ways">
-    <div class="set-row"><span class="get-ic" style="background:#34c759">${icon('check')}</span><div class="lbl"><b>Mac Downloads</b><span>Songs and zips you download on your Mac go in on their own.</span></div></div>
+    <button class="set-row" data-action="connect-mac"><span class="get-ic" style="background:#34c759">${icon('check')}</span><div class="lbl"><b>Mac Downloads</b><span>Songs you download on your Mac reach every device, even with Fof Music closed. Tap once to connect your Mac.</span></div>${icon('back', 'chev')}</button>
     <div class="set-row"><span class="get-ic" style="background:#0a84ff">☁</span><div class="lbl"><b>From your iPhone</b><span>Save a song to Files › iCloud Drive › Fof Music Inbox. It shows up about a minute later.</span></div></div>
     <div class="set-row"><span class="get-ic" style="background:#fa2d48">♪</span><div class="lbl"><b>iTunes Store purchases</b><span>Songs you buy are added from the Music app on your Mac.</span></div></div>
     <button class="set-row" data-action="shazam-help"><span class="get-ic" style="background:#0088ff">S</span><div class="lbl"><b>Shazam to Want list</b><span>Hear a song you like, run the Shortcut, and it’s saved here.</span></div>${icon('back', 'chev')}</button>
   </div></section>`;
+}
+/** Gives the Mac helper its private upload key: a small file lands in Downloads and the helper files it away. */
+async function connectMac() {
+  if (!S.user) return toast('Sign in first', ['Sign in', () => go('settings/account')]);
+  try {
+    const k = await cloud.ingestKey(); if (!k) throw new Error('no key');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([k], { type: 'application/octet-stream' }));
+    a.download = 'Fof Music Upload Key.fofkey'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('Mac connected. New downloads now reach all your devices.');
+  } catch (e) { console.warn(e); toast('Couldn’t connect. Check your internet and try again.'); }
 }
 function shazamHelp() {
   sheet(`<h2>Shazam to Want list</h2><p class="muted">Set this up once on your iPhone. After that, say “Hey Siri, Want this song” while music is playing nearby.</p>
@@ -6123,6 +6137,31 @@ const ACT2 = {
 window.__fof = { paintNow, epubChapters, readQueued, epubInfo, openReader, rdFollow: s => rdFollow(s, true), growPlaylists, cleanupScan, runCleanup, undoCleanup, S, P, DC, engine, natCheck, natAdopt, loadTrack, adoptPlayer };
 
 /* =====================================================================
+   Incoming songs: new downloads the Mac helper sent to the cloud.
+   Whichever device is open (website, iPhone, Mac) adds them, then clears them.
+   ===================================================================== */
+let pullingIncoming = false;
+async function pullIncoming() {
+  if (pullingIncoming || !S.user || !navigator.onLine || !cloud.cloudConfigured()) return;
+  pullingIncoming = true;
+  try {
+    for (let i = 0; i < 600 && IMP.running; i++) await new Promise(r => setTimeout(r, 1000));
+    if (IMP.running) return;
+    const list = await cloud.incomingList();
+    if (!list.length) return;
+    const got = [];
+    for (const f of list) { try { const b = await within(cloud.incomingGet(f.path), 120000, null); if (b) got.push([f, new File([b], f.name, { type: b.type || '' })]); } catch (e) { console.warn('incoming', f.name, e); } }
+    if (!got.length) return;
+    await importFiles(got.map(g => g[1]), { background: true });
+    // clear what made it into the library (or was already there); anything that broke stays for next time
+    const ok = new Set(IMP.jobs.filter(j => (j.state === 'done' && !/upload later|^Added$/.test(j.status)) || (j.state === 'skip' && j.status === 'Already here')).map(j => j.file));
+    await cloud.incomingDone(got.filter(g => ok.has(g[1])).map(g => g[0].path));
+  } catch (e) { console.warn('incoming songs', e); } finally { pullingIncoming = false; }
+}
+setInterval(pullIncoming, 2 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(pullIncoming, 1500); });
+
+/* =====================================================================
    Mac app: imports new songs from your folders in the background and
    shows what's playing in the menu bar
    ===================================================================== */
@@ -6161,6 +6200,9 @@ if (DESK) {
         // only count a batch as done once it has really gone through the importer
         if (!(await waitIdle())) { part.forEach(f => failed.add(key(f))); continue; }
         if (files.length) await importFiles(files, { background: true });
+        // a song whose import broke (timed out, couldn't be read) is tried again on the next check instead of being skipped forever
+        const broke = new Set(IMP.jobs.filter(j => j.state === 'error' || j.status === 'Cancelled').map(j => `${j.file.name}|${j.file.size}`));
+        for (const f of part) if (broke.has(`${f.name}|${f.size}`)) failed.add(key(f));
         for (const f of part) if (!failed.has(key(f))) seen.add(key(f));
         await kv.set('deskSeen', [...seen].slice(-30000));
       }
