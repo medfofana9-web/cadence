@@ -1,60 +1,47 @@
-"""Builds lib/muslimcentral.json: the Muslim Central series Fof Music shows in Audiobooks.
-Every Stories of the Prophets series on Muslim Central (all speakers), and everything by Shaykh Shady Alsuleiman."""
-import json, re, urllib.request, time
+"""Builds lib/muslimcentral.json from Muslim Central's public podcast feeds (rss.muslimcentral.com/<speaker>.rss):
+every Stories of the Prophets series (all speakers) and everything by Shaykh Shady Alsuleiman."""
+import json, re, time, urllib.request, xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
-CORE = 'https://data.muslimcentral.com/core'; AUDIO = 'https://podcasts.muslimcentral.com/'
-def get(u):
-    for k in range(4):
-        try: return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'FofMusic/1.0'}), timeout=60))
-        except Exception as e: err = e; time.sleep(2 + k * 3)
-    raise err
+UA = {'User-Agent': 'FofMusic/1.0 (podcast player; +https://medfofana9-web.github.io/cadence/)'}
+IT = '{http://www.itunes.com/dtds/podcast-1.0.dtd}'
+SPEAKERS = ['shady-alsuleiman', 'mufti-menk', 'yasir-qadhi', 'abdul-nasir-jangda', 'ali-albarghouthi', 'hasan-ali', 'mohammed-faqih',
+            'quran-weekly', 'riad-ouarzazi', 'sulaimaan-ravat', 'yusuf-estes']
+def feed(slug):
+    for k in range(3):
+        try: return urllib.request.urlopen(urllib.request.Request(f'https://rss.muslimcentral.com/{slug}.rss', headers=UA), timeout=90).read()
+        except Exception as e: err = e; time.sleep(3 + 5 * k)
+    print('feed failed', slug, err); return None
 def secs(d):
-    p = [int(x) for x in re.findall(r'\d+', d or '')]; s = 0
-    for x in p: s = s * 60 + x
+    s = 0
+    for x in re.findall(r'\d+', d or ''): s = s * 60 + int(x)
     return s
 def ms(d):
     try: return int(parsedate_to_datetime(d).timestamp() * 1000)
     except Exception: return 0
-def art(cat):
-    for u in (f'https://artwork.muslimcentral.com/{cat}.jpg', f'https://artwork.muslimcentral.com/{cat}.png', f'https://artwork.muslimcentral.com/{cat}-600x600.jpg'):
-        try:
-            r = urllib.request.urlopen(urllib.request.Request(u, method='HEAD', headers={'User-Agent': 'FofMusic/1.0'}), timeout=30)
-            if r.status == 200: return u
-        except Exception: pass
-    return ''
-def speaker_of(title, cat):
-    t = re.split(r'\s+[–-]\s+', title)[0].strip()
-    return t if len(t) < 40 else cat.replace('-', ' ').title()
-def eps(items, sid, album, speaker, pic):
-    out = []
-    for it in items:
-        if not it.get('url'): continue
-        out.append({'id': 'pod:mc' + re.sub(r'[^a-z0-9]', '', it['link'].lower())[-48:], 'title': it['title'].strip(), 'url': AUDIO + it['url'], 'duration': secs(it.get('duration')), 'date': ms(it.get('pubDate'))})
-    out.sort(key=lambda e: e['date'])                 # in the order they were given, first lecture first
-    return out
-tags = get(f'{CORE}/tags.json'); cats = {c['slug']: c for c in get(f'{CORE}/categories.json')}
-PROPHETS = re.compile(r'(stories|lives) of (the )?prophets|stories-of-prophets', re.I)
-pick = [t for t in tags if PROPHETS.search(t['slug'] + ' ' + t['name'])]
-menk = next((t for t in tags if t['slug'] == 'mufti-ismail-menk-ramadan-2011'), None)
-if menk:
-    j = get(f"{CORE}/tags/{menk['slug']}.json")
-    if sum('prophet' in i['title'].lower() for i in j['items']) >= len(j['items']) // 2: pick.append(dict(menk, name='Mufti Menk – Stories of the Prophets', _j=j))
-shady = [t for t in tags if t['slug'].startswith('shady-alsuleiman')]
-out, arts = [], {}
-def series(t, group):
-    j = t.get('_j') or get(f"{CORE}/tags/{t['slug']}.json")
-    cat = t.get('linked_category_slug') or t['slug'].split('-')[0]
-    if cat not in arts: arts[cat] = art(cat)
-    name = re.sub(r'\s+', ' ', t['name'].replace('&amp;', '&')).strip()
-    sp = cats.get(cat, {}).get('name') or speaker_of(name, cat)
-    title = re.sub(r'^' + re.escape(sp) + r'\s*[–-]\s*', '', name).strip() or name
-    e = eps(j['items'], 'mc-' + t['slug'], title, sp, arts[cat])
-    if e: out.append({'id': 'mc-' + t['slug'], 'group': group, 'title': title, 'author': sp, 'art': arts[cat], 'episodes': e})
-for t in pick: series(t, 'prophets')
-for t in shady:
-    if not any(s['id'] == 'mc-' + t['slug'] for s in out): series(t, 'shady')
-c = get(f'{CORE}/categories/shady-alsuleiman.json'); arts.setdefault('shady-alsuleiman', art('shady-alsuleiman'))
-out.append({'id': 'mc-shady-alsuleiman-all', 'group': 'shady', 'title': 'All Lectures', 'author': cats.get('shady-alsuleiman', {}).get('name', 'Shady Alsuleiman'),
-            'art': arts['shady-alsuleiman'], 'episodes': list(reversed(eps(c.get('items', []), '', '', '', '')))})   # newest first
+PROPHET = re.compile(r"\b(stor(y|ies)|lives?) of (the )?prophets?\b|\bprophets?\b.*\b(AS|A\.S|alayhis)\b|\bProphet (Adam|Nuh|Noah|Hud|Salih|Ibrahim|Abraham|Lut|Ismail|Ishaq|Yaqub|Yusuf|Joseph|Ayyub|Shuaib|Musa|Moses|Harun|Dawud|David|Sulayman|Sulaiman|Solomon|Ilyas|Yunus|Jonah|Zakariya|Yahya|Isa|Jesus|Idris|Dhul)", re.I)
+out, report = [], []
+for sp in SPEAKERS:
+    raw = feed(sp)
+    if not raw: continue
+    ch = ET.fromstring(raw).find('channel')
+    name = (ch.findtext('title') or sp).strip(); img = ch.find(IT + 'image'); art = img.get('href') if img is not None else (ch.findtext('image/url') or '')
+    items = []
+    for it in ch.findall('item'):
+        enc = it.find('enclosure'); url = enc.get('url') if enc is not None else ''
+        if not url: continue
+        title = re.sub(r'\s+', ' ', it.findtext('title') or '').strip()
+        cats = [c.text or '' for c in it.findall('category')]
+        items.append({'id': 'pod:mc' + re.sub(r'[^a-z0-9]', '', (it.findtext('guid') or url).lower())[-40:], 'title': re.sub(r'^' + re.escape(name) + r'\s*[–-]\s*', '', title),
+                      'url': url, 'duration': secs(it.findtext(IT + 'duration')), 'date': ms(it.findtext('pubDate')), 'cats': cats})
+    report.append(f'{sp}: {len(items)} episodes; sample cats {items[0]["cats"][:4] if items else None}')
+    def add(sid, title, eps, group, order=1):
+        eps = sorted(eps, key=lambda e: e['date'] * order)
+        if eps: out.append({'id': sid, 'group': group, 'title': title, 'author': name, 'art': art, 'episodes': [{k: v for k, v in e.items() if k != 'cats'} for e in eps]})
+    pro = [e for e in items if PROPHET.search(e['title']) or any(re.search(r'prophet', c, re.I) for c in e['cats'])]
+    if sp == 'shady-alsuleiman':
+        add('mc-shady-all', 'All Lectures', items, 'shady', -1)                      # newest first
+        if pro: add('mc-shady-prophets', 'Stories of the Prophets', pro, 'prophets')
+    elif pro: add('mc-' + sp + '-prophets', 'Stories of the Prophets', pro, 'prophets')
 json.dump({'built': int(time.time() * 1000), 'series': out}, open('lib/muslimcentral.json', 'w'), separators=(',', ':'))
-for s in out: print(s['group'], s['id'], len(s['episodes']), s['author'], '|', s['title'], '|', bool(s['art']))
+print('\n'.join(report))
+for s in out: print(s['group'], s['id'], len(s['episodes']), s['author'], '|', s['title'], '|', s['episodes'][0]['title'][:70])
