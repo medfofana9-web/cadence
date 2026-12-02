@@ -3654,6 +3654,7 @@ function podLoad(key, fn) {
   fn().catch(e => console.warn('podcasts', e)).finally(() => { PC.loading.delete(key); PC.done = (PC.done || new Set()).add(key); if (S.route === r) render(); });
 }
 function showEps(id) {
+  if (String(id).startsWith('mc-taf-')) { if (!PC.eps.has(id)) loadTafsir(); return PC.eps.get(id); }
   if (String(id).startsWith('mc-')) { if (!PC.eps.has(id)) loadMC(); return PC.eps.get(id); }
   if (!PC.eps.has(id) && !PC.done?.has('e' + id)) podLoad('e' + id, async () => { const r = await pods.episodes(id); if (r.show) PC.shows.set(id, r.show); r.episodes.forEach(e => S.ext.has(e.id) || null); PC.eps.set(id, r.episodes); });
   return PC.eps.get(id);
@@ -4431,11 +4432,52 @@ function storiesShelf() {
   const pro = mcList.filter(x => x.group === 'prophets').sort((a, b) => (MC_ORDER.indexOf(a.id) + 1 || 99) - (MC_ORDER.indexOf(b.id) + 1 || 99));
   const shady = mcList.filter(x => x.author.toLowerCase().includes('shady'));
   return `<section class="section"><div class="section-head"><div><h2>Stories of the Prophets</h2><div class="section-sub">Every series on Muslim Central, from Adam to Isa (AS)</div></div></div><div class="shelf">${pro.map(mcTile).join('')}</div></section>
+    ${tafsirShelf()}
     ${mcList.filter(x => x.group === 'khidr').map(x => `<section class="section"><div class="section-head"><div><h2>Musa and al-Khidr</h2><div class="section-sub">Every lecture on Muslim Central about al-Khidr, all speakers, ${x.episodes.length} in all</div></div></div><div class="shelf">${mcTile(x, true)}</div></section>`).join('')}
     ${[['sahaba', 'The Companions of the Prophet ﷺ'], ['jinn', 'Who they are, what the Quran and Sunnah say'], ['judgement', 'The Hour, its signs, and what comes after']].map(([g, sub]) => { const xs = mcList.filter(x => x.group === g); if (!xs.length) return ''; const n = xs.reduce((a, x) => a + x.episodes.length, 0);
       return `<section class="section"><div class="section-head"><div><h2>${esc(xs[0].shelf || g)}</h2><div class="section-sub">${esc(sub)} · ${n} lectures</div></div></div><div class="shelf">${xs.map(x => mcTile(x, true)).join('')}</div></section>`; }).join('')}
     <section class="section"><div class="section-head"><div><h2>Shaykh Shady Alsuleiman</h2><div class="section-sub">His lectures on Muslim Central, newest first</div></div></div><div class="shelf">${shady.sort((a, b) => a.id === 'mc-shady-all' ? -1 : 1).map(x => mcTile(x, true)).join('')}</div></section>`;
 }
+/* Tafsir: every Muslim Central lecture on a surah, by speaker (catalog: tools/mc/tafsir.py, rebuilt daily). */
+let TAF = null, tafLoading = null;
+const TAF_RAW = 'https://raw.githubusercontent.com/medfofana9-web/cadence/main/lib/mctafsir.json';
+const TAF_PICKS = [18, 12, 36, 67, 1, 55, 19, 2, 56, 78];
+function tafUse(d) {
+  TAF = d; const list = qList();
+  for (const [n, rows] of Object.entries(d.surahs)) for (const g of rows) {
+    const nm = list?.[n - 1]?.englishName || 'Surah ' + n;
+    const sh = { id: g.id, title: `Tafsir of ${nm} · ${g.speaker}`, author: g.speaker, art: g.art, feed: '' };
+    PC.shows.set(g.id, sh); PC.done = (PC.done || new Set()).add('e' + g.id);
+    PC.eps.set(g.id, g.episodes.map(e => ({ id: e.id, ext: true, kind: 'episode', title: e.title, artist: g.speaker, album: sh.title, showId: g.id, art: g.art, url: e.url, fileExt: 'mp3', duration: e.duration, date: e.date, about: '', category: 'Podcast' })));
+  }
+}
+function loadTafsir() {
+  if (tafLoading) return tafLoading;
+  return tafLoading = (async () => {
+    const c = await kv.get('mcTafsir', null); if (c) { tafUse(c); render(); }
+    for (const u of [TAF_RAW + '?t=' + Math.floor(Date.now() / 36e5), 'lib/mctafsir.json']) {
+      try { const r = await fetch(u); if (!r.ok) continue; const j = await r.json(); if (!c || j.built > c.built) { kv.set('mcTafsir', j); tafUse(j); render(); } return; } catch {}
+    }
+  })().finally(() => { setTimeout(() => { tafLoading = null; }, 36e5); });
+}
+const tafCount = n => (TAF?.surahs?.[n] || []).reduce((a, g) => a + g.episodes.length, 0);
+function tafsirShelf() {
+  if (!TAF) loadTafsir(); const list = qList();
+  const tile = n => { const s = list?.[n - 1]; return `<a class="pod-show taf-tile" href="#/tafsir/${n}"><div class="taf-art"><span dir="rtl" lang="ar">${s ? esc(surahName(s)) : n}</span></div><div class="t ellipsis">${esc(s?.englishName || 'Surah ' + n)}</div><div class="a ellipsis">${TAF ? tafCount(n) + ' lectures' : '&nbsp;'}</div></a>`; };
+  return `<section class="section"><div class="section-head"><div><h2>Tafsir by Surah</h2><div class="section-sub">Every Muslim Central lecture on a surah, from every speaker</div></div><a class="see-all" href="#/tafsir">All 114 surahs</a></div><div class="shelf">${TAF_PICKS.map(tile).join('')}</div></section>`;
+}
+VIEWS.tafsir = () => {
+  if (!TAF) loadTafsir(); const list = qList();
+  if (S.param) {
+    const n = +S.param, s = list?.[n - 1], rows = TAF?.surahs?.[n] || [];
+    if (TAF && list && !PC.shows.get(rows[0]?.id)?.title?.includes(s.englishName)) tafUse(TAF);
+    return `${back()}<div class="qr-head"><div class="qr-head-ar" dir="rtl" lang="ar">${s ? esc(surahName(s)) : ''}</div><h1>Tafsir of ${esc(s?.englishName || 'Surah ' + n)}</h1><div class="muted">${s ? esc(s.englishNameTranslation) + ' · ' : ''}${TAF ? `${tafCount(n)} lectures from ${rows.length} speaker${rows.length === 1 ? '' : 's'}` : 'Loading…'}</div>
+      <div class="pod-head-actions"><a class="btn" href="#/quran/${n}">${icon('book')}Read the surah</a></div></div>
+      ${!TAF ? '<div class="pod-loading">Loading from Muslim Central…</div>' : rows.length ? `<section class="section"><div class="section-head"><div><h2>Speakers</h2><div class="section-sub">Fullest tafsir first</div></div></div><div class="pod-shows">${rows.map(g => `<a class="pod-show mc-tile" href="#/show/${esc(g.id)}"><img loading="lazy" src="${esc(g.art)}" alt=""><div class="t ellipsis">${esc(g.speaker)}</div><div class="a ellipsis">${g.episodes.length} lecture${g.episodes.length === 1 ? '' : 's'}</div></a>`).join('')}</div></section>` : '<p class="muted pod-none">No tafsir of this surah on Muslim Central yet.</p>'}`;
+  }
+  return `${back()}<div class="page-head"><h1>Tafsir</h1><div class="muted">Every surah, every speaker on Muslim Central</div></div>
+    ${list ? `<div class="settings-group q-list">${list.map(s => `<a class="q-row" href="#/tafsir/${s.number}"><span class="q-n">${s.number}</span><span class="q-main"><b>${esc(s.englishName)}</b><em>${TAF ? `${tafCount(s.number)} lectures · ${(TAF.surahs[s.number] || []).length} speakers` : esc(s.englishNameTranslation)}</em></span><span class="q-ar" dir="rtl" lang="ar">${esc(surahName(s))}</span></a>`).join('')}</div>` : '<div class="pod-loading">Loading…</div>'}`;
+};
 function oldStoriesShelf() {
   return `<section class="section st-shelf"><div class="section-head"><div><h2>Islamic Stories</h2><div class="section-sub">The prophets, the Quran’s stories, the Seerah, the Companions and the women around the Prophet ﷺ</div></div></div><div class="shelf st-row">${STORIES.filter(x => !x.kids).map(storyTile).join('')}</div></section>
     <section class="section st-shelf"><div class="section-head"><div><h2>For Young Listeners</h2><div class="section-sub">Simple stories for bedtime</div></div><button class="pill-btn st-bed" data-action="bedtime">${icon('moon')}Bedtime</button></div><div class="shelf st-row">${STORIES.filter(x => x.kids).map(storyTile).join('')}</div></section>`;
@@ -4692,7 +4734,7 @@ function quranReader(n) {
   const page = S.settings.qView === 'page';
   const bism = n !== 1 && n !== 9 ? '<div class="q-bism" dir="rtl" lang="ar">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</div>' : '';
   const head = `<div class="qr-head"><div class="qr-head-ar" dir="rtl" lang="ar">${esc(surahName(s))}</div><h1>${esc(s.englishName)}</h1><div class="muted">${esc(s.englishNameTranslation)} · ${s.numberOfAyahs} verses · ${esc(r.name)}</div>
-    <div class="pod-head-actions"><button class="btn primary" data-action="q-play" data-id="${n}:1">${icon('play')}Play</button><button class="btn" data-action="q-mem" data-id="${n}">${icon('repeat')}Memorize</button></div>
+    <div class="pod-head-actions"><button class="btn primary" data-action="q-play" data-id="${n}:1">${icon('play')}Play</button><button class="btn" data-action="q-mem" data-id="${n}">${icon('repeat')}Memorize</button><a class="btn" href="#/tafsir/${n}">${icon('podcast')}Tafsir</a></div>
     <div class="seg q-view">${[['verse', 'Verses'], ['page', 'Pages']].map(([k, l]) => `<button class="${(page ? 'page' : 'verse') === k ? 'on' : ''}" data-action="q-view" data-id="${k}">${l}</button>`).join('')}</div>
     ${r.kind === 'surah' && !r.follows ? `<p class="muted q-note">${esc(r.name)} plays the whole surah, so verses don’t light up as he recites.</p>` : ''}${quran.has(r, n) ? '' : `<p class="muted q-note">${esc(r.name)} hasn’t recorded this surah. Pick another reciter to listen.</p>`}</div>`;
   if (!ayahs) return `${back()}${head}<div class="pod-loading">Loading…</div>`;

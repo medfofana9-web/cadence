@@ -1944,3 +1944,6 @@ button.hd-grade{border:0;font:inherit;font-size:11.5px;font-weight:600;cursor:po
 .mc-text .mc-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.55;margin:22px 0 8px}
 .mc-text .mc-sum p{font-size:17px;line-height:1.55;opacity:.92;margin:0 0 12px}
 .mc-text span[data-t]{cursor:pointer}
+
+/* Tafsir tiles: the surah's Arabic name on a calm card */
+.taf-tile .taf-art{aspect-ratio:1;border-radius:12px;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#1f3a33,#0f1f1b);color:#e9dcb7;font-family:"Geeza Pro","Noto Naskh Arabic","Amiri",serif;font-size:34px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
