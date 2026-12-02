@@ -23,8 +23,15 @@ KHIDR_BY = ['abu-taymiyyah', 'adnaan-menk', 'ali-albarghouthi', 'bilal-assad', '
             'mohamad-baajour', 'mohammad-elshinawy', 'mufti-menk', 'muiz-bukhary', 'nadim-bashir', 'nouman-ali-khan', 'riad-ouarzazi', 'shadee-elmasry', 'yasir-qadhi']
 KHIDR = re.compile(r"\b(al[- ]?)?(khidr|khadir|khidir|khizr|khidhr|khadhir)\b", re.I)
 khidr = []
+TOPIC_BY = 'aarij-anwer,abdelrahman-badawy,abdelrahman-murphy,abdul-nasir-jangda,abdul-wahab-saleem,abdullah-hakim-quick,abdur-raheem-mccarthy,abdur-rahman-ibn-yusuf-mangera,abu-bakr-zoud,abu-taubah,abu-taymiyyah,adnaan-menk,adnan-rajeh,adnan-rashid,ahmad-saleem,ahmed-hamed,ahmed-suleman-khatani,ahsan-hanif,akram-nadwi,alaa-elsayed,ali-albarghouthi,ali-hammuda,amar-abdelwali,ammar-alshukry,ammar-shahin,aqeel-mahmood,asim-ayub,asim-khan,assim-al-hakeem,bashar-shala,bilal-assad,bilal-philips,daood-butt,ebrahim-bham,ebrahim-gabriels,faaik-gamieldien,faraz-rabbani,fatima-barkatulla,feiz-mohammad,furhan-zubairi,habib-bobat,hacene-chebbani,haifaa-younis,haitham-al-haddad,hamza-yusuf,hamzah-wald-maqbul,hasan-ali,hisham-abu-yusuf,hosai-mojaddidi,hosam-helal,hussain-kamani,ibraheem-menk,ibrahim-nuhu,ikram-sanaullah,ismail-kamdar,jamal-badawi,kamal-el-mekki,kamil-ahmad,karim-abuzaid,majed-mahmoud,marwa-assar,maryam-amir,mirza-yawar-baig,mohamad-baajour,mohammad-ali-hazratji,mohammad-elshinawy,mohammad-qutub,mohammed-faqih,moutasem-al-hameedy,mufti-menk,muhammad-abdul-jabbar,muhammad-alshareef,muhammad-salah,muhammad-west,muiz-bukhary,murtaza-khan,musleh-khan,mustafa-khattab,nadim-bashir,navaid-aziz,nouman-ali-khan,numan-attique,omar-suleiman,omer-el-hamdoon,quran-weekly,rasul-suluki,reda-bedeir,riad-ouarzazi,riyad-nadwi,riyadul-haqq,said-rageah,sajid-ahmed-umar,samih-jad,shadee-elmasry,shady-alsuleiman,sikander-hashmi,subboor-ahmad,suhaib-webb,sulaimaan-ravat,sulaiman-moola,sulayman-van-ael,suleiman-hani,taha-karaan,tahir-wyatt,taimiyyah-zubair,tawfique-chowdhury,the-deen-show,tim-humble,tom-facchine,wahaj-tarin,waleed-basyouni,waseem-hendricks,wasim-kempson,yahya-ibrahim,yaser-birjas,yasir-qadhi,yasmin-mogahed,yusha-evans,zahir-mahmood,zaid-shakir,zakaullah-saleem,zakir-naik,zaynab-ansari,zia-sheikh'.split(',')
+TOPICS = {   # topic: (shelf title, what counts)
+    'sahaba': ('Stories of the Sahaba', re.compile(r"\b(sahab(a|ah|i|iyyat|iyat)|companions? of the prophet|the firsts|lives of the companions|stories of the companions)\b", re.I)),
+    'jinn': ('The World of the Jinn', re.compile(r"\b(jinn?s?|djinn|jinnat)\b", re.I)),
+    'judgement': ('The Day of Judgement', re.compile(r"\b(day of judg(e)?ment|qiyam(ah|a)|yawm ?al[- ]?qiyam|day of resurrection|the resurrection|signs of the (last )?(day|hour)|the hereafter)\b", re.I)),
+}
+topic = {k: {} for k in TOPICS}
 out, report = [], []
-for sp in list(dict.fromkeys(SPEAKERS + KHIDR_BY)):
+for sp in list(dict.fromkeys(SPEAKERS + KHIDR_BY + TOPIC_BY)):
     raw = feed(sp)
     if not raw: continue
     ch = ET.fromstring(raw).find('channel')
@@ -42,6 +49,9 @@ for sp in list(dict.fromkeys(SPEAKERS + KHIDR_BY)):
         eps = sorted(eps, key=lambda e: e['date'] * order)
         if eps: out.append({'id': sid, 'group': group, 'title': title, 'author': name, 'art': art, 'episodes': [{k: v for k, v in e.items() if k != 'cats'} for e in eps]})
     khidr += [dict(e, speaker=name, art=art) for e in items if KHIDR.search(e['title'])]
+    for k, (_, rx) in TOPICS.items():
+        m = [dict(e, speaker=name, art=art) for e in items if rx.search(e['title'])]
+        if m: topic[k][sp] = (name, art, m)
     if sp not in SPEAKERS: continue
     pro = [e for e in items if PROPHET.search(e['title']) or any(re.search(r'prophet', c, re.I) for c in e['cats'])]
     if sp == 'shady-alsuleiman':
@@ -53,6 +63,16 @@ if khidr:   # Musa (AS) and al-Khidr: every lecture on it, all speakers, oldest 
     khidr.sort(key=lambda e: e['date'])
     out.append({'id': 'mc-khidr', 'group': 'khidr', 'title': 'Musa and al-Khidr', 'author': 'All speakers', 'art': khidr[0]['art'],
                 'episodes': [{k: v for k, v in e.items() if k not in ('cats',)} for e in khidr]})
+for k, (shelf, _) in TOPICS.items():   # a tile per speaker with 4 or more lectures, the rest together
+    rest = []
+    for sp, (name, art, m) in sorted(topic[k].items(), key=lambda x: -len(x[1][2])):
+        if len(m) >= 4: out.append({'id': f'mc-{k}-{sp}', 'group': k, 'shelf': shelf, 'title': name, 'author': name, 'art': art,
+                                    'episodes': [{x: v for x, v in e.items() if x not in ('cats', 'speaker', 'art')} for e in sorted(m, key=lambda e: e['date'])]})
+        else: rest += m
+    if rest:
+        rest.sort(key=lambda e: e['date'])
+        out.append({'id': f'mc-{k}-more', 'group': k, 'shelf': shelf, 'title': 'More speakers', 'author': 'Various speakers', 'art': rest[0]['art'],
+                    'episodes': [{x: v for x, v in e.items() if x != 'cats'} for e in rest]})
 json.dump({'built': int(time.time() * 1000), 'series': out}, open('lib/muslimcentral.json', 'w'), separators=(',', ':'))
 print('\n'.join(report))
 for s in out: print(s['group'], s['id'], len(s['episodes']), s['author'], '|', s['title'], '|', s['episodes'][0]['title'][:70])
