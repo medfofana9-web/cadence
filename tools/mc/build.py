@@ -19,8 +19,12 @@ def ms(d):
     try: return int(parsedate_to_datetime(d).timestamp() * 1000)
     except Exception: return 0
 PROPHET = re.compile(r"\b(stor(y|ies)|lives?) of (the )?prophets?\b|\bprophets?\b.*\b(AS|A\.S|alayhis)\b|\bProphet (Adam|Nuh|Noah|Hud|Salih|Ibrahim|Abraham|Lut|Ismail|Ishaq|Yaqub|Yusuf|Joseph|Ayyub|Shuaib|Musa|Moses|Harun|Dawud|David|Sulayman|Sulaiman|Solomon|Ilyas|Yunus|Jonah|Zakariya|Yahya|Isa|Jesus|Idris|Dhul)", re.I)
+KHIDR_BY = ['abu-taymiyyah', 'adnaan-menk', 'ali-albarghouthi', 'bilal-assad', 'hatem-al-haj', 'ismail-kamdar', 'majed-mahmoud', 'mohammad-ali-hazratji',
+            'mohamad-baajour', 'mohammad-elshinawy', 'mufti-menk', 'muiz-bukhary', 'nadim-bashir', 'nouman-ali-khan', 'riad-ouarzazi', 'shadee-elmasry', 'yasir-qadhi']
+KHIDR = re.compile(r"\b(al[- ]?)?(khidr|khadir|khidir|khizr|khidhr|khadhir)\b", re.I)
+khidr = []
 out, report = [], []
-for sp in SPEAKERS:
+for sp in list(dict.fromkeys(SPEAKERS + KHIDR_BY)):
     raw = feed(sp)
     if not raw: continue
     ch = ET.fromstring(raw).find('channel')
@@ -37,12 +41,18 @@ for sp in SPEAKERS:
     def add(sid, title, eps, group, order=1):
         eps = sorted(eps, key=lambda e: e['date'] * order)
         if eps: out.append({'id': sid, 'group': group, 'title': title, 'author': name, 'art': art, 'episodes': [{k: v for k, v in e.items() if k != 'cats'} for e in eps]})
+    khidr += [dict(e, speaker=name, art=art) for e in items if KHIDR.search(e['title'])]
+    if sp not in SPEAKERS: continue
     pro = [e for e in items if PROPHET.search(e['title']) or any(re.search(r'prophet', c, re.I) for c in e['cats'])]
     if sp == 'shady-alsuleiman':
         add('mc-shady-all', 'All Lectures', items, 'shady', -1)                      # newest first
         if pro: add('mc-shady-prophets', 'Stories of the Prophets', pro, 'prophets')
     elif pro: add('mc-' + sp + '-prophets', 'Stories of the Prophets', pro, 'prophets')
 # (Summaries and transcripts are fetched by the app itself: Muslim Central serves them to apps, not to this build server.)
+if khidr:   # Musa (AS) and al-Khidr: every lecture on it, all speakers, oldest first
+    khidr.sort(key=lambda e: e['date'])
+    out.append({'id': 'mc-khidr', 'group': 'khidr', 'title': 'Musa and al-Khidr', 'author': 'All speakers', 'art': khidr[0]['art'],
+                'episodes': [{k: v for k, v in e.items() if k not in ('cats',)} for e in khidr]})
 json.dump({'built': int(time.time() * 1000), 'series': out}, open('lib/muslimcentral.json', 'w'), separators=(',', ':'))
 print('\n'.join(report))
 for s in out: print(s['group'], s['id'], len(s['episodes']), s['author'], '|', s['title'], '|', s['episodes'][0]['title'][:70])

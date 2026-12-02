@@ -4405,9 +4405,9 @@ const MC_ORDER = ['mc-shady-prophets', 'mc-mufti-menk-prophets', 'mc-yasir-qadhi
 let mcList = null, mcLoading = null;
 function mcUse(cat) {
   mcList = cat.series.map(x => {
-    const sh = { id: x.id, title: x.group === 'prophets' ? `Stories of the Prophets · ${x.author}` : `${x.author}: ${x.title}`, author: x.author, art: x.art, feed: '' };
+    const sh = { id: x.id, title: x.group === 'prophets' ? `Stories of the Prophets · ${x.author}` : x.group === 'khidr' ? 'Musa and al-Khidr · All speakers' : `${x.author}: ${x.title}`, author: x.author, art: x.art, feed: '' };
     PC.shows.set(x.id, sh);
-    PC.eps.set(x.id, x.episodes.map(e => ({ id: e.id, ext: true, kind: 'episode', title: e.title, artist: x.author, album: sh.title, showId: x.id, art: x.art, url: e.url,
+    PC.eps.set(x.id, x.episodes.map(e => ({ id: e.id, ext: true, kind: 'episode', title: e.title, artist: e.speaker || x.author, album: sh.title, showId: x.id, art: e.art || x.art, url: e.url,
       fileExt: 'mp3', duration: e.duration, date: e.date, about: '', category: 'Podcast' })));
     PC.done = (PC.done || new Set()).add('e' + x.id);
     return { ...x, sh };
@@ -4431,6 +4431,7 @@ function storiesShelf() {
   const pro = mcList.filter(x => x.group === 'prophets').sort((a, b) => (MC_ORDER.indexOf(a.id) + 1 || 99) - (MC_ORDER.indexOf(b.id) + 1 || 99));
   const shady = mcList.filter(x => x.author.toLowerCase().includes('shady'));
   return `<section class="section"><div class="section-head"><div><h2>Stories of the Prophets</h2><div class="section-sub">Every series on Muslim Central, from Adam to Isa (AS)</div></div></div><div class="shelf">${pro.map(mcTile).join('')}</div></section>
+    ${mcList.filter(x => x.group === 'khidr').map(x => `<section class="section"><div class="section-head"><div><h2>Musa and al-Khidr</h2><div class="section-sub">Every lecture on Muslim Central about al-Khidr, all speakers, ${x.episodes.length} in all</div></div></div><div class="shelf">${mcTile(x, true)}</div></section>`).join('')}
     <section class="section"><div class="section-head"><div><h2>Shaykh Shady Alsuleiman</h2><div class="section-sub">His lectures on Muslim Central, newest first</div></div></div><div class="shelf">${shady.sort((a, b) => a.id === 'mc-shady-all' ? -1 : 1).map(x => mcTile(x, true)).join('')}</div></section>`;
 }
 function oldStoriesShelf() {
