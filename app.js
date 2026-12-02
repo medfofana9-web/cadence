@@ -4770,7 +4770,7 @@ function quranReader(n) {
 
 /* ---------- reciters ---------- */
 const SHELVES = [
-  ['Featured', ['Alafasy', 'Yasser Al-Dosari', 'Islam Sobhi', 'Abdul Basit', 'Nasser Alqatami', 'Maher Al-Muaiqly', 'Saad Al-Ghamdi', 'Ahmed Al-Ajmi']],
+  ['Featured', ['Imam Feysal', 'Alafasy', 'Yasser Al-Dosari', 'Islam Sobhi', 'Abdul Basit', 'Nasser Alqatami', 'Maher Al-Muaiqly', 'Saad Al-Ghamdi', 'Ahmed Al-Ajmi']],
   ['Calm and slow', ['Al-Husary', 'Minshawi', 'Raad Al Kurdi', 'Mansour Al-Salemi', 'Idrees Abkr', 'Hazza Al-Balushi', 'Muhammad Ayyub', 'Abdullah Basfar']],
   ['Haramain imams', ['Sudais', 'Shuraim', 'Bandar Balilah', 'Abdullah Al-Johany', 'Yasser Al-Dosari', 'Ali Jaber', 'Khalid Al-Jileel', 'Al-Hudhaifi']],
 ];
