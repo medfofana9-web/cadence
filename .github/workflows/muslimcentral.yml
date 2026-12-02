@@ -1,0 +1,19 @@
+name: Muslim Central catalog
+on:
+  push:
+    branches: [main]
+    paths: [tools/mc/**]
+  schedule: [{ cron: '17 9 * * *' }]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/mc/build.py
+      - run: |
+          git config user.name fof-bot; git config user.email bot@users.noreply.github.com
+          git add lib/muslimcentral.json; git diff --cached --quiet && exit 0
+          git commit -qm "Muslim Central catalog" && git pull -q --rebase origin main && git push -q origin HEAD:main
