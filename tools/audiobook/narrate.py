@@ -312,7 +312,7 @@ def main():
     ap.add_argument('--only', default='', help='narrate only these chapter numbers, e.g. 3,4,5 (for cloud narration)')
     ap.add_argument('--list', action='store_true', help='print the chapters and their word counts, narrate nothing')
     a = ap.parse_args()
-    if a.engine == 'kokoro' and not os.environ.get('FOF_KEEP_VOICE'): house(a)   # every reading is in the house voice
+    # (Mark F. Smith house voice removed at Med's request: books are read in the voice the app asks for)
     vtag = HOUSE if a.engine != 'kokoro' and a.voice in ('', 'default', HOUSE) else f'{a.engine}:{a.voice}'
 
     work = tempfile.mkdtemp()
