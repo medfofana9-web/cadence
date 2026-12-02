@@ -1,0 +1,55 @@
+name: Fof Music health check
+
+# Every hour: read problem reports from the app, open the live app in a browser, and check the catalogs and audio.
+# Each problem becomes a GitHub issue labeled auto-report (a repeat adds a comment instead of a new issue).
+# The nightly "Fof Music auto-fix" task fixes open auto-report issues and closes them.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 'How many hours of reports to read'
+        default: '2'
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: health
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install browser
+        run: |
+          npm i --no-save --no-audit --no-fund playwright@1.49.1
+          npx playwright install --with-deps chromium
+      - name: Check
+        env:
+          HOURS: ${{ github.event.inputs.hours || '2' }}
+        run: node tools/health/check.mjs
+      - name: File issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create auto-report --color B60205 --description "Found by the hourly health check; fixed by the nightly auto-fix" 2>/dev/null || true
+          node -e '
+            const ps = require("./problems.json");
+            const { execFileSync: x } = require("child_process");
+            const open = JSON.parse(x("gh", ["issue", "list", "--label", "auto-report", "--state", "open", "--limit", "200", "--json", "number,title"]).toString());
+            for (const p of ps) {
+              const hit = open.find(i => i.title === p.title);
+              if (hit) { if (p.title.startsWith("[report]")) x("gh", ["issue", "comment", String(hit.number), "--body", "Seen again " + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC\n\n" + p.body]); }
+              else x("gh", ["issue", "create", "--label", "auto-report", "--title", p.title, "--body", p.body + "\n\n_Opened by the hourly health check._"]);
+            }
+            console.log(ps.length + " problem(s) filed");
+          '

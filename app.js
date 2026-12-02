@@ -8,12 +8,14 @@ import * as pods from './lib/podcasts.js';
 import * as quran from './lib/quran.js';
 import * as hadith from './lib/hadith.js';
 import * as feysal from './lib/feysal.js';
+import * as problems from './lib/report.js';
 import { YtAudio } from './lib/yt.js';
 import * as narrator from './lib/voice.js';
 import { Index, fold } from './lib/search.js';
 import { thumbnail, artColors } from './lib/image.js';
 /** The version these files belong to (stamped when published); a phone holding older files updates itself. */
 const BUILD = 'dev';
+problems.start(() => ({ route: (S?.route || '') + (S?.param ? '/' + S.param : ''), version: BUILD, signedIn: !!S?.user }));
 /** Running inside the Fof Music iPhone app rather than a browser. */
 const IN_APP = !!window.Capacitor?.isNativePlatform?.() || /FofMusicApp/.test(navigator.userAgent);
 
@@ -88,6 +90,7 @@ const byAdded = (a, b) => (b.addedAt || 0) - (a.addedAt || 0);
 
 let toastT;
 function toast(msg, action) {
+  if (navigator.onLine && /couldn.t|could not|isn.t (available|reachable)|not available|unavailable|went wrong|failed/i.test(msg || '')) problems.report('shown', 'Fof Music showed: ' + msg);
   const t = $('#toast');
   t.innerHTML = esc(msg) + (action ? ` <button class="toast-act">${esc(action[0])}</button>` : '');
   if (action) t.querySelector('button').onclick = () => { t.classList.remove('show'); action[1](); };
@@ -4444,6 +4447,7 @@ function loadMC() {
     for (const u of [MC_RAW + '?t=' + Math.floor(Date.now() / 36e5), 'lib/muslimcentral.json']) {
       try { const r = await fetch(u); if (!r.ok) continue; const j = await r.json(); if (!c || j.built > c.built) { kv.set('mcCatalog', j); mcUse(j); render(); } return; } catch {}
     }
+    if (navigator.onLine) problems.report('load', 'Muslim Central catalog would not load');
   })().finally(() => { setTimeout(() => { mcLoading = null; }, 36e5); });
 }
 function mcTile(x, byTitle) {
@@ -4482,6 +4486,7 @@ function loadTafsir() {
     for (const u of [TAF_RAW + '?t=' + Math.floor(Date.now() / 36e5), 'lib/mctafsir.json']) {
       try { const r = await fetch(u); if (!r.ok) continue; const j = await r.json(); if (!c || j.built > c.built) { kv.set('mcTafsir', j); tafUse(j); render(); } return; } catch {}
     }
+    if (navigator.onLine) problems.report('load', 'Tafsir catalog would not load');
   })().finally(() => { setTimeout(() => { tafLoading = null; }, 36e5); });
 }
 const tafCount = n => (TAF?.surahs?.[n] || []).reduce((a, g) => a + g.episodes.length, 0);
