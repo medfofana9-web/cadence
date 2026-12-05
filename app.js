@@ -490,31 +490,38 @@ async function initCloud() {
 }
 
 let artRepaired = false;
-async function syncDown() {
+async function syncDown({ retryMissingUploads = false } = {}) {
   if (!S.user) return;
   try {
     checkPulls++;
     if (S.route === 'import' && S.param === 'check') render();
     const rows = await cloud.pullTracks();
-    if (rows) {
-      let changed = false;
-      for (const r of rows) {
-        const local = T(r.id);
-        if (r.deleted) { if (local) { await removeLocal(r.id); changed = true; } continue; }
-        const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
-        if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
+    if (!rows) throw new Error('Library sync requires an active session');
+    let changed = false;
+    for (const r of rows) {
+      const local = T(r.id);
+      if (r.deleted) { if (local) { await removeLocal(r.id); changed = true; } continue; }
+      const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
+      if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
+    }
+    const returned = new Set(rows.map(r => r.id));
+    for (const t of [...S.tracks.values()]) {
+      if (!t.cloud || returned.has(t.id)) continue;
+      if (t.local) {
+        // A failed upload can leave older clients claiming a cloud row that never existed.
+        if (retryMissingUploads) { t.cloud = false; await saveTrack(t, { sync: false }); changed = true; }
+      } else if (rows.length >= 20 && Date.now() - (t.addedAt || 0) > 600000) {
+        await removeLocal(t.id); changed = true;
       }
-      const needArt = rows.filter(r => !r.deleted && !S.art.has(r.id)).map(r => r.id);
-      if (needArt.length) {
-        const isR2 = id => T(id)?.store === 'r2' || cloud.r2On();
-        await cloud.fileUrls(needArt.filter(isR2).map(id => 'art/' + id), true);
-        await cloud.fileUrls(needArt.filter(id => !isR2(id)).map(id => 'art/' + id));
-        changed = true; cacheCloudArt(needArt);
-      }
-      // Anything this device got from the cloud that the cloud no longer has was removed on another device, so it goes here too
-      const inCloud = new Set(rows.filter(r => !r.deleted).map(r => r.id));
-      if (rows.length >= 20) for (const t of [...S.tracks.values()]) if (t.cloud && !inCloud.has(t.id) && Date.now() - (t.addedAt || 0) > 600000) { await removeLocal(t.id); changed = true; }
-      if (changed) { S.indexDirty = true; bgRender(); }
+    }
+    if (changed) { S.ver++; S.indexDirty = true; bgRender(); }
+    const needArt = rows.filter(r => !r.deleted && !S.art.has(r.id)).map(r => r.id);
+    if (needArt.length) {
+      const isR2 = id => T(id)?.store === 'r2' || cloud.r2On();
+      Promise.all([
+        cloud.fileUrls(needArt.filter(isR2).map(id => 'art/' + id), true),
+        cloud.fileUrls(needArt.filter(id => !isR2(id)).map(id => 'art/' + id)),
+      ]).then(() => cacheCloudArt(needArt)).catch(e => console.warn('cloud artwork', e));
     }
     const pls = await cloud.pullPlaylists();
     if (pls) {
@@ -537,7 +544,8 @@ async function syncDown() {
     migrateToR2();
     setTimeout(pullIncoming, 4000);
     if (!artRepaired) { artRepaired = true; repairArt(); }
-    checkLibraryFailed = !rows;
+    checkLibraryFailed = false;
+    return true;
   } catch (e) { checkLibraryFailed = true; syncFailed(e); }
   finally { checkPulls--; if (S.route === 'import' && S.param === 'check') render(); }
 }
@@ -1879,10 +1887,12 @@ async function cleanNarrationLeftovers() {
 }
 async function uploadTrack(t, audioBlob, artBlob) {
   const where = await cloud.uploadFile('audio/' + t.id, audioBlob);
-  if (artBlob) await cloud.uploadFile('art/' + t.id, artBlob);
-  t.store = where === 'r2' ? 'r2' : 'sb';
-  t.cloud = true;
-  await saveTrack(t);
+  if (!where) throw new Error('Audio upload requires an active session');
+  if (artBlob) await cloud.uploadFile('art/' + t.id, artBlob).catch(e => console.warn('upload artwork', e));
+  const uploaded = { ...t, store: where, cloud: true };
+  if (!(await cloud.saveTrack(uploaded))) throw new Error('Cloud library entry was not saved');
+  Object.assign(t, { store: where, cloud: true });
+  await saveTrack(t, { sync: false });
 }
 
 /* =====================================================================
@@ -3566,7 +3576,11 @@ document.addEventListener('click', async e => {
         return;
       }
       case 'sign-out': S.signingOut = true; await kv.set('authBackup', null); await cloud.signOut(); S.user = null; S.signingOut = false; return render();
-      case 'sync': await syncDown(); return toast(S.lastSync && Date.now() - S.lastSync < 5000 ? 'Up to date' : 'Couldn’t sync');
+      case 'sync': {
+        const ok = await syncDown({ retryMissingUploads: true });
+        const pending = [...S.tracks.values()].filter(t => t.local && !t.cloud).length;
+        return toast(!ok ? 'Couldn’t sync' : pending ? `${pending} still waiting to upload` : 'Up to date');
+      }
     }
     return;
   }
