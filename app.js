@@ -410,6 +410,11 @@ async function boot() {
   backfillArt();
   repairMatches().then(recleanNames).then(restoreTags).then(() => scanFolder()).then(identifyLibrary).then(() => fillGenres());
   initCloud();
+  const appUrl = new URL(location.href);
+  if (appUrl.searchParams.get('fof-build') === BUILD) {
+    appUrl.searchParams.delete('fof-build');
+    history.replaceState(history.state, '', appUrl);
+  }
   checkVersion();
   setInterval(checkVersion, 10 * 60 * 1000);
   // new songs saved to the connected folder show up within a couple of minutes, even mid-song
@@ -418,8 +423,9 @@ async function boot() {
   setInterval(() => autoUpload(), 5 * 60 * 1000);
   setTimeout(autoOffline, 20000); setInterval(autoOffline, 15 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - (S.lastDown || 0) > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
-  addEventListener('focus', () => { liveCheck(); liveHello(); pullLight(); });
-  window.addEventListener('online', () => { if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
+  addEventListener('pageshow', e => { if (e.persisted) checkVersion(); });
+  addEventListener('focus', () => { checkVersion(); liveCheck(); liveHello(); pullLight(); });
+  window.addEventListener('online', () => { checkVersion(); if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (IN_APP) { renewReminder(); siriHooks(); }
   setTimeout(() => { try { checkWants(); } catch {} }, 6000);
@@ -602,32 +608,62 @@ async function cachePlaylistCover(id) {
 /* Updates: the app picks up a new version on its own.
    Nothing playing → it refreshes right away. Music playing → it waits until you pause or leave the app,
    and the Update bar lets you do it now. */
-let pendingUpdate = '';
-async function checkVersion() {
+let pendingUpdate = '', versionCheck, applyingUpdate = false, lastUpdateAttempt = 0;
+function checkVersion() {
+  if (!versionCheck) versionCheck = readVersion().finally(() => { versionCheck = null; });
+  return versionCheck;
+}
+async function readVersion() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) return;
     const { version } = await r.json();
-    if (!S.version) S.version = BUILD !== 'dev' ? BUILD : version;
-    if (version === 'dev' || version === S.version) return;
-    pendingUpdate = version;
-    let last = {}; try { last = JSON.parse(sessionStorage.getItem('fof-fresh') || '{}'); } catch {}
-    const recentlyTried = last.v === version && Date.now() - (last.t || 0) < 120000; // the site can take a minute to publish everywhere
-    if (!recentlyTried && engine.el.paused && !IMP.running && !(await natSounding())) { try { sessionStorage.setItem('fof-fresh', JSON.stringify({ v: version, t: Date.now() })); } catch {} return applyUpdate(); }
-    $('#update-bar').classList.add('show');
+    if (version !== 'dev' && !/^[a-f0-9]{40}$/.test(version)) return;
+    S.version ||= BUILD !== 'dev' ? BUILD : version;
+    pendingUpdate = version === 'dev' || version === S.version ? '' : version;
+    $('#update-bar').classList.toggle('show', !!pendingUpdate);
+    if (pendingUpdate) await applyUpdate();
   } catch {}
 }
-function updateWhenQuiet() {
-  if (!pendingUpdate || IMP.running || P.mem) return;
-  setTimeout(async () => { if (pendingUpdate && engine.el.paused && !IMP.running && !P.mem && !(await natSounding())) applyUpdate(); }, 1500);
+function canAutoUpdate() {
+  return engine.els.every(el => el.paused) && !IMP.running && !P.mem && !$('#sheet-root').firstElementChild;
 }
-for (const el of engine.els) el.addEventListener('pause', () => { if (document.hidden || IN_APP) updateWhenQuiet(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) updateWhenQuiet(); });
-async function applyUpdate() {
-  flushListen(); await savePlayer(true);
-  if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
-  try { await fetch('./', { cache: 'reload' }); await fetch('index.html', { cache: 'reload' }); } catch {}
-  location.reload();
+let quietUpdateTimer;
+function updateWhenQuiet() {
+  if (!pendingUpdate) return;
+  clearTimeout(quietUpdateTimer);
+  quietUpdateTimer = setTimeout(() => applyUpdate(), 1500);
+}
+for (const el of engine.els) el.addEventListener('pause', updateWhenQuiet);
+async function applyUpdate({ manual = false } = {}) {
+  const version = pendingUpdate;
+  if (!version || applyingUpdate || (!manual && (!canAutoUpdate() || Date.now() - lastUpdateAttempt < 15000))) return;
+  applyingUpdate = true;
+  lastUpdateAttempt = Date.now();
+  try {
+    let last = {};
+    try { last = JSON.parse(sessionStorage.getItem('fof-fresh') || '{}'); } catch {}
+    if (!manual && last.v === version && Date.now() - last.t < 120000) return;
+    if (!manual && await natSounding()) return;
+    // Navigate to a new URL so a suspended iPhone web view cannot reload its old document.
+    const target = new URL(location.href);
+    target.searchParams.set('fof-build', version);
+    const r = await fetch(target, { cache: 'no-store', signal: AbortSignal.timeout?.(10000) });
+    if (!r.ok || !(await r.text()).includes(`src="app.js?v=${version.slice(0, 8)}"`)) {
+      if (manual) toast('The update is still publishing. Try again shortly.');
+      return;
+    }
+    if (!manual && (await natSounding() || !canAutoUpdate())) return;
+    flushListen();
+    await savePlayer(true);
+    if (!manual && !canAutoUpdate()) return;
+    try { sessionStorage.setItem('fof-fresh', JSON.stringify({ v: version, t: Date.now() })); } catch {}
+    location.replace(target.href);
+  } catch {
+    if (manual) toast('Could not load the update. Try again when you are online.');
+  } finally {
+    applyingUpdate = false;
+  }
 }
 
 /* =====================================================================
@@ -657,7 +693,7 @@ function route(ev) {
 const VIEWS = {};
 /* Background updates (sync, imports, artwork) redraw the page only if something on it changed,
    and wait until you stop scrolling, so nothing flickers while you browse. */
-let lastHTML = '', lastPage = '', renderT = 0, lastScroll = 0;
+let lastHTML = '', lastPage = '', lastListVersion = -1, renderT = 0, lastScroll = 0;
 $('#main').addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true });
 /** For changes that arrive in the background (new songs syncing in): at most one redraw every few seconds. */
 let bgT = 0, bgLast = 0;
@@ -674,8 +710,10 @@ function render() {
   const view = $('#view');
   const y = $('#main').scrollTop;
   const html = v();
-  if (!nav && html === lastHTML) { gridRest = null; S.lists = keepLists; S.vlists = keepV; markPlaying(); paintTime(); return; }
-  lastHTML = html; lastPage = page;
+  // Virtual list HTML only describes the layout. Track edits can change rows without changing that HTML.
+  const virtualRowsChanged = Object.keys(S.vlists).length > 0 && lastListVersion !== S.ver;
+  if (!nav && html === lastHTML && !virtualRowsChanged) { gridRest = null; S.lists = keepLists; S.vlists = keepV; markPlaying(); paintTime(); return; }
+  lastHTML = html; lastPage = page; lastListVersion = S.ver;
   view.innerHTML = html;
   document.querySelectorAll('body > .az-bar').forEach(x => x.remove()); { const az = view.querySelector('.az-bar'); if (az) document.body.appendChild(az); } // the A–Z bar stays put while the page scrolls
   if (!S.freshNav) $('#main').scrollTop = y;
@@ -2933,7 +2971,7 @@ function sheet(html, onMount) {
   onMount?.(bd.firstElementChild);
   if (!('ontouchstart' in window)) bd.querySelector('input:not([type=file])')?.focus();
 }
-function closeSheet() { $('#sheet-root').innerHTML = ''; }
+function closeSheet() { $('#sheet-root').innerHTML = ''; updateWhenQuiet(); }
 function confirmSheet(title, body, okLabel, onOk, danger = true) {
   sheet(`<h2>${esc(title)}</h2><p class="muted">${esc(body)}</p><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" id="cf-ok">${esc(okLabel)}</button></div>`, el => { el.querySelector('#cf-ok').onclick = async () => { closeSheet(); await onOk(); }; });
 }
@@ -3500,7 +3538,7 @@ document.addEventListener('click', async e => {
       case 'search-view': S.searchView = a.dataset.view; render(); $('[data-action="search-view"][aria-pressed="true"]')?.focus(); return;
       case 'discover-retry': refreshDiscover(); return;
       case 'clear-q': go('search'); return;
-      case 'apply-update': return applyUpdate();
+      case 'apply-update': return applyUpdate({ manual: true });
       case 'check-update': { await checkVersion(); if (!$('#update-bar').classList.contains('show')) toast('You’re on the newest version'); return; }
       case 'refix-all': return refixAll();
       case 'upload-local': return uploadLocal();
