@@ -408,7 +408,7 @@ async function boot() {
   warmThumbs();
   updateModes();
   backfillArt();
-  repairMatches().then(recleanNames).then(restoreTags).then(() => scanFolder()).then(identifyLibrary).then(() => fillGenres());
+  repairClipTitles().then(repairMatches).then(recleanNames).then(restoreTags).then(() => scanFolder()).then(identifyLibrary).then(() => fillGenres());
   initCloud();
   const appUrl = new URL(location.href);
   if (appUrl.searchParams.get('fof-build') === BUILD) {
@@ -425,6 +425,7 @@ async function boot() {
   setInterval(() => autoUpload(), 5 * 60 * 1000);
   setTimeout(autoOffline, 20000); setInterval(autoOffline, 15 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); resumeCloud(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - (S.lastDown || 0) > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
+  addEventListener('fof-native-resume', () => { checkVersion(); resumeCloud(); });
   addEventListener('pageshow', e => { if (e.persisted) checkVersion(); });
   addEventListener('focus', () => { checkVersion(); liveCheck(); liveHello(); pullLight(); });
   window.addEventListener('online', () => { checkVersion(); resumeCloud(); if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
@@ -539,6 +540,7 @@ async function syncDown() {
         const local = T(r.id);
         if (r.deleted) { if (local) { await removeLocal(r.id); changed = true; } continue; }
         const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
+        if (!merged.edited && !merged.reviewed && merged.category === 'Music') merged.title = meta.stripClipRange(merged.title) || merged.title;
         if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
       }
       const needArt = rows.filter(r => !r.deleted && !S.art.has(r.id)).map(r => r.id);
@@ -551,7 +553,7 @@ async function syncDown() {
       // Anything this device got from the cloud that the cloud no longer has was removed on another device, so it goes here too
       const inCloud = new Set(rows.filter(r => !r.deleted).map(r => r.id));
       if (rows.length >= 20) for (const t of [...S.tracks.values()]) if (t.cloud && !inCloud.has(t.id) && Date.now() - (t.addedAt || 0) > 600000) { await removeLocal(t.id); changed = true; }
-      if (changed) { S.indexDirty = true; bgRender(); }
+      if (changed) { S.ver++; S.indexDirty = true; bgRender(); }
     }
     const pls = await cloud.pullPlaylists();
     if (pls) {
@@ -1426,12 +1428,14 @@ VIEWS.songs = () => {
   list = sorted(list, S.settings.songSort, S.settings.songDir);
   const k = listKey(list.map(t => t.id), cat || 'Songs');
   const sk = S.settings.songSort || 'added', az = sk === 'title' || sk === 'artist';
+  const reviewCount = reviewList().length;
   const letters = az ? [...new Set(list.map(t => azLetter(sk === 'artist' ? t.artist : t.title)))] : [];
   return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div><div class="row-actions desk-only"><button class="btn primary" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div></div>
     <div class="big-btns"><button class="btn" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div>
     <div class="song-tools"><div class="chips sort-chips">${SONG_SORTS.map(([key, l]) => `<button class="chip ${key === sk ? 'on' : ''}" data-action="song-sort" data-id="${key}">${l}</button>`).join('')}</div>
       <div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="song-filter" placeholder="Filter songs" value="${esc(filter)}"></div></div>
     ${cats.length > 1 ? `<div class="chips cat-chips">${['', ...cats].map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-href="songs${c ? '/' + esc(c) : ''}">${esc(c || 'All')}</button>`).join('')}</div>` : ''}
+    ${reviewCount ? `<button class="chip" data-href="review">Check track details (${reviewCount})</button>` : ''}
     <div class="list-meta muted">${count(list.length)} · ${total(list)}</div>
     ${letters.length > 3 ? `<nav class="az-bar" aria-label="Jump to letter">${AZ.map(l => `<button data-action="az" data-id="${l}" class="${letters.includes(l) ? '' : 'off'}">${l}</button>`).join('')}</nav>` : ''}
     ${trackRows(list, { key: k, context: cat || 'Songs', cols: ['album', ...(list.some(t => Date.now() - (t.addedAt || 0) > DAY) ? ['added'] : [])], sortKey: S.settings.songSort, sortDir: S.settings.songDir, sortScope: 'songs' })}`;
@@ -1617,8 +1621,10 @@ VIEWS.insights = () => {
    Review tray: songs Fof Music isn't sure about
    ===================================================================== */
 function needsReview(t, always = false) {
-  if (!S.settings.askUnsure && !always) return false; // songs that can't be identified keep their cleaned-up name
-  if (t.reviewed || t.edited || t.matched) return false;
+  if (t.reviewed || t.edited) return false;
+  if (t.category === 'Music' && (meta.isUnresolvedTitle(t.title) || meta.stripClipRange(t.title) !== t.title.trim() || meta.looksLikeChannel(t.artist, S.channels))) return true;
+  if (!S.settings.askUnsure && !always) return false;
+  if (t.matched) return false;
   if (t.artist === 'Unknown Artist' || meta.looksLikeChannel(t.artist, S.channels)) return true;
   if (t.category !== 'Music') return false;
   if (t.designedCover) return true;
@@ -1825,7 +1831,7 @@ async function importOne(j, known) {
   const names = applyFixes(meta.cleanNames(tags, f.name, knownArtists(), S.channels), { file: f.name, title: tags.title });
   const reliable = meta.isReliable(tags) || !!names.fixed;
   const t = {
-    id: hash, hash, ...(reliable ? { title: tags.title, artist: tags.artist, album: tags.album } : names),
+    id: hash, hash, ...(meta.isReliable(tags) && !names.fixed ? { title: tags.title, artist: tags.artist, album: tags.album } : names),
     albumArtist: tags.albumArtist || '', genre: meta.cleanGenre(tags.genre), year: tags.year || '', trackNo: tags.track || '', disc: tags.disc || '',
     gain: tags.gain, file: f.name, ...(f.folderPath ? { folderPath: f.folderPath } : {}), size: f.size, type: f.type || '', addedAt: Date.now(), plays: 0, liked: false, local: true, cloud: false,
     original: { title: tags.title || '', artist: tags.artist || '', album: tags.album || '', genre: tags.genre || '', file: f.name },
@@ -1864,7 +1870,7 @@ async function importOne(j, known) {
     j.status = 'Uploading'; updateImportRow(j);
     try { await Promise.race([uploadTrack(t, f, artBlob), new Promise((_, no) => setTimeout(() => no(new Error('upload timed out')), 3 * 60 * 1000))]); } catch (e) { syncFailed(e); j.state = 'done'; j.status = 'Added · upload later'; updateImportRow(j); return t.maybeDupOf ? 'maybe' : 'ok'; }
   }
-  j.state = 'done'; j.status = t.maybeDupOf ? 'Added · possible duplicate' : S.user ? 'Added · in your cloud' : 'Added'; updateImportRow(j);
+  j.state = 'done'; j.status = needsReview(t) ? 'Added · check track details' : t.maybeDupOf ? 'Added · possible duplicate' : S.user ? 'Added · in your cloud' : 'Added'; updateImportRow(j);
   return t.maybeDupOf ? 'maybe' : 'ok';
 }
 /* A chapter read again in the new narrator voice replaces the older reading of the same chapter, everywhere. */
@@ -2220,7 +2226,7 @@ VIEWS.settings = () => {
       <div class="set-row"><div class="lbl"><b>Fix all songs again</b><span>Re-checks names and artwork for songs you haven’t edited yourself</span></div><button class="btn" data-action="refix-all">Fix all</button></div>
       ${CAN_WATCH ? `<div class="set-row"><div class="lbl"><b>Auto-import folder</b><span>${S.folder ? `Watching “${esc(S.folder.name)}”` : 'Not connected. New songs saved to a folder you pick are added automatically.'}</span></div>${S.folder ? '<button class="btn ghost" data-action="disconnect-folder">Stop watching</button>' : '<button class="btn" data-action="connect-folder">Connect folder</button>'}</div>` : ''}
       ${IN_APP || IS_IOS ? `<a class="set-row" href="#/offline"><div class="lbl"><b>Offline</b><span>${S.settings.autoOffline === false ? 'Off' : 'Choose what stays on this phone'}</span></div>${icon('back', 'chev')}</a>` : ''}
-      ${sw('askUnsure', 'Ask me about songs it can’t identify', 'Off: songs that aren’t found by sound or in Apple Music or Deezer keep their cleaned-up name and a designed cover. On: they’re listed in Check these.')}
+      ${sw('askUnsure', 'Ask me about songs it can’t identify', 'Off: songs that aren’t found by sound or in Apple Music or Deezer keep their cleaned-up name and a designed cover. On: more uncertain matches are listed in Check these. Missing or unreadable music details are always flagged.')}
       ${(() => { const n = reviewList(true).length; return `<div class="set-row"><div class="lbl"><b>Songs to name</b><span>${n ? `${count(n)} not found in any catalog` : 'Every song is named'}</span></div>${n ? '<a class="btn" href="#/review">Fix</a>' : ''}</div>`; })()}
       ${S.channels.length ? `<div class="set-row"><div class="lbl"><b>Channels, not artists</b><span>${S.channels.map(esc).join(', ')}</span></div><button class="btn ghost" data-action="clear-channels">Reset</button></div>` : ''}
       <div class="set-row"><div class="lbl"><b>Possible duplicates</b><span>${dups ? `${dups} group${dups > 1 ? 's' : ''} to review` : 'None found'}</span></div><a class="btn" href="#/duplicates">Review</a></div>
@@ -3266,6 +3272,16 @@ async function restoreTagsNow() {
   if (todo.length) { S.ver++; render(); toast(`Put back the proper names on ${count(todo.length)}`); }
 }
 /** One-time clean-up with the improved name rules (download-site labels, joined artist + title, odd characters). */
+async function repairClipTitles() {
+  for (const t of S.tracks.values()) {
+    if (t.edited || t.reviewed || t.category !== 'Music') continue;
+    const title = meta.stripClipRange(t.title);
+    if (!title || title === t.title.trim()) continue;
+    t.title = title;
+    await saveTrack(t, { sync: false }).catch(e => console.warn('clean clip title', e));
+  }
+  render();
+}
 async function recleanNames() {
   if (await kv.get('reclean-v4')) return;
   const known = knownArtists();

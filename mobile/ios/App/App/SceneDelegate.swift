@@ -15,6 +15,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let u = connectionOptions.urlContexts.first?.url { handle(u) }
     }
 
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        let controller = window?.rootViewController as? FofViewController
+        controller?.webView?.evaluateJavaScript("window.dispatchEvent(new Event('fof-native-resume'))", completionHandler: nil)
+    }
+
     /// fofmusic://flow, fofmusic://toggle … from the home screen widget.
     private func handle(_ url: URL) {
         guard url.scheme == "fofmusic", let a = url.host, !a.isEmpty else { return }
