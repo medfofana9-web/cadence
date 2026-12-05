@@ -417,15 +417,17 @@ async function boot() {
   }
   checkVersion();
   setInterval(checkVersion, 10 * 60 * 1000);
+  const resumeCloud = () => authClient ? recoverCloudSession() : initCloud();
+  setInterval(resumeCloud, 5 * 60 * 1000);
   // new songs saved to the connected folder show up within a couple of minutes, even mid-song
   setInterval(() => { if (S.folder && S.folderState !== 'needs-permission' && !IMP.running) scanFolder(); }, 30 * 1000);
   // songs that couldn't upload earlier (bad Wi-Fi, signed out) go up on their own
   setInterval(() => autoUpload(), 5 * 60 * 1000);
   setTimeout(autoOffline, 20000); setInterval(autoOffline, 15 * 60 * 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - (S.lastDown || 0) > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); resumeCloud(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - (S.lastDown || 0) > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
   addEventListener('pageshow', e => { if (e.persisted) checkVersion(); });
   addEventListener('focus', () => { checkVersion(); liveCheck(); liveHello(); pullLight(); });
-  window.addEventListener('online', () => { checkVersion(); if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
+  window.addEventListener('online', () => { checkVersion(); resumeCloud(); if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (IN_APP) { renewReminder(); siriHooks(); }
   setTimeout(() => { try { checkWants(); } catch {} }, 6000);
@@ -457,34 +459,69 @@ async function renewReminder() {
 function seekWhenReady(t) { const el = engine.el; const go_ = () => { try { el.currentTime = t; } catch {} onTime(); }; el.readyState >= 1 ? go_() : el.addEventListener('loadedmetadata', go_, { once: true }); }
 
 /** Signs back in from the saved backup (after the Mac slept, the connection dropped, or the browser lost its copy). */
-async function restoreSession(c) {
+let authRecovery, authClient, authNoticeShown = false, authGeneration = 0;
+function useCloudSession(session) {
+  if (S.signingOut || !session?.user) return;
+  const was = S.user?.id;
+  S.user = session.user;
+  authNoticeShown = false;
+  if (session.refresh_token) kv.set('authBackup', { refresh_token: session.refresh_token }).catch(console.warn);
+  if (S.user.id !== was) {
+    liveStart();
+    syncDown().then(() => setTimeout(autoUpload, 5000));
+    if (S.route === 'settings' || S.route === 'import') render();
+  }
+}
+function recoverCloudSession() {
+  if (S.signingOut || !navigator.onLine || !authClient) return;
+  if (!authRecovery) authRecovery = recoverCloudSessionNow(authClient).finally(() => { authRecovery = null; });
+  return authRecovery;
+}
+async function recoverCloudSessionNow(c) {
   try {
-    const b = await kv.get('authBackup', null);
-    if (!b?.refresh_token) return null;
-    for (let i = 0; i < 3; i++) {
-      const { data, error } = await c.auth.refreshSession({ refresh_token: b.refresh_token });
-      if (data?.session?.user) return data.session.user;
-      if (error && /invalid|not found|revoked|already used/i.test(error.message || '')) return null;
-      await new Promise(r => setTimeout(r, 5000 * (i + 1)));
+    const { data, error } = await c.auth.getSession();
+    if (S.signingOut) return;
+    if (data.session) return useCloudSession(data.session);
+    if (error && error.name !== 'AuthSessionMissingError' && error.status !== 400 && error.status !== 401) return;
+    const backup = await kv.get('authBackup', null);
+    if (S.signingOut) return;
+    if (backup?.refresh_token) {
+      const result = await c.auth.refreshSession({ refresh_token: backup.refresh_token });
+      if (S.signingOut) return;
+      if (result.data.session) return useCloudSession(result.data.session);
+      const code = result.error?.code;
+      // Network failures leave the cached identity and refresh token available for the next attempt.
+      if (!['refresh_token_not_found', 'refresh_token_already_used', 'session_not_found', 'session_expired', 'user_not_found'].includes(code)) return;
+      await kv.set('authBackup', null);
+    }
+    if (!S.user && !backup?.refresh_token) return;
+    S.user = null;
+    render();
+    if (!authNoticeShown) {
+      authNoticeShown = true;
+      toast('Sign in again to sync new songs', ['Sign in', () => go('settings/account')]);
     }
   } catch (e) { console.warn('restore sign-in', e); }
-  return null;
 }
 async function initCloud() {
   if (!cloud.cloudConfigured()) return;
   try {
-    S.user = await cloud.user();
-    const c = await cloud.sb();
-    // a lost sign-in comes back on its own: a backup of it is kept apart from the browser's own copy
-    if (!S.user) S.user = await restoreSession(c);
-    if (S.user) { liveStart(); syncDown().then(() => setTimeout(autoUpload, 5000)); }
-    c.auth.onAuthStateChange((ev, session) => {
-      if (session?.refresh_token) kv.set('authBackup', { access_token: session.access_token, refresh_token: session.refresh_token });
-      if (ev === 'SIGNED_OUT' && !S.signingOut && S.user) { restoreSession(c).then(u => { S.user = u; render(); }); return; }
-      const was = S.user?.id; S.user = session?.user || null;
-      if (S.user && S.user.id !== was) { liveStart(); syncDown().then(() => setTimeout(autoUpload, 5000)); }
-      if (S.route === 'settings') render();
-    });
+    if (!authClient) {
+      const c = await cloud.sb();
+      if (!authClient && c) {
+        authClient = c;
+        c.auth.onAuthStateChange((ev, session) => {
+          if (S.signingOut) return;
+          // Supabase holds its auth lock while notifying listeners.
+          if (session) {
+            const generation = authGeneration;
+            setTimeout(() => { if (generation === authGeneration) useCloudSession(session); }, 0);
+          }
+          else if (ev === 'SIGNED_OUT') setTimeout(recoverCloudSession, 0);
+        });
+      }
+    }
+    await recoverCloudSession();
   } catch (e) { checkLibraryFailed = true; console.warn('cloud', e); }
   finally { checkAuthPending = false; if (S.route === 'import' && S.param === 'check') render(); }
 }
@@ -3565,7 +3602,20 @@ document.addEventListener('click', async e => {
         } catch (err) { a.disabled = false; toast(friendlyError(err, 'Couldn’t sign in. Try again.')); }
         return;
       }
-      case 'sign-out': S.signingOut = true; await kv.set('authBackup', null); await cloud.signOut(); S.user = null; S.signingOut = false; return render();
+      case 'sign-out':
+        if (S.signingOut) return;
+        S.signingOut = true;
+        authGeneration++;
+        try {
+          await authRecovery;
+          await cloud.signOut();
+          await kv.set('authBackup', null);
+          S.user = null;
+          authNoticeShown = false;
+          render();
+        } catch { toast('Couldn’t sign out. Try again.'); }
+        finally { S.signingOut = false; }
+        return;
       case 'sync': await syncDown(); return toast(S.lastSync && Date.now() - S.lastSync < 5000 ? 'Up to date' : 'Couldn’t sync');
     }
     return;
@@ -6429,35 +6479,6 @@ if (DESK) {
     }
   }
   DESK.onFiles(deskImport);
-  // stay signed in: after sleep or a lost connection, quietly renew the sign-in instead of dropping it
-  async function keepSignedIn() {
-    if (!cloud.cloudConfigured() || !navigator.onLine) return;
-    try {
-      const c = await cloud.sb(); if (!c) return;
-      let { data } = await c.auth.getSession();
-      const exp = (data.session?.expires_at || 0) * 1000;
-      if (data.session && exp - Date.now() < 10 * 60 * 1000) ({ data } = await c.auth.refreshSession());
-      const u = data.session?.user || await restoreSession(c);
-      if (u && !S.user) { S.user = u; liveStart(); syncDown().then(() => { setTimeout(autoUpload, 5000); DESK.scanNow(); }); if (S.route === 'settings' || S.route === 'import') render(); }
-      if (!u && !S.user) signedOutAlert();
-    } catch (e) { console.warn('keep signed in', e); }
-  }
-  // if it really is signed out, say so loudly (at most every 6 hours) instead of failing quietly
-  async function signedOutAlert() {
-    const last = await kv.get('signedOutAlertAt', 0);
-    if (Date.now() - last < 6 * 3600 * 1000) return;
-    kv.set('signedOutAlertAt', Date.now());
-    const msg = 'New songs are added on this Mac but won’t reach your iPhone until you sign in.';
-    toast('Fof Music is signed out on this Mac', ['Sign in', () => go('settings/account')]);
-    try {
-      if (Notification.permission === 'default') await Notification.requestPermission();
-      if (Notification.permission === 'granted') { const n = new Notification('Sign in to Fof Music', { body: msg }); n.onclick = () => go('settings/account'); }
-    } catch {}
-  }
-  setTimeout(keepSignedIn, 20000);
-  setInterval(keepSignedIn, 5 * 60 * 1000);
-  addEventListener('online', () => setTimeout(keepSignedIn, 3000));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) keepSignedIn(); });
   DESK.onControl(a => { if (a === 'toggle') toggle(); else if (a === 'next') next(); else if (a === 'prev') prev(); else if (a === 'flow') flow(); });
   const tell2 = () => { const t = current(); DESK.state({ title: t?.title || '', artist: t?.artist || '', playing: !engine.el.paused }); };
   engine.el.addEventListener('play', tell2); engine.el.addEventListener('pause', tell2); engine.el.addEventListener('loadedmetadata', tell2);
