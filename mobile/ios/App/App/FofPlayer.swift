@@ -26,6 +26,7 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "routePicker", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setEQ", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "download", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloadOnWifi", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "widget", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "dailyHadith", returnType: CAPPluginReturnPromise),
@@ -170,10 +171,20 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: podcast episodes saved for offline
     @objc func download(_ call: CAPPluginCall) {
+        downloadFile(call, wifiOnly: false)
+    }
+
+    @objc func downloadOnWifi(_ call: CAPPluginCall) {
+        downloadFile(call, wifiOnly: true)
+    }
+
+    private func downloadFile(_ call: CAPPluginCall, wifiOnly: Bool) {
         guard let s = call.getString("url"), let u = URL(string: s), let name = call.getString("name") else { return call.reject("bad url") }
         let dest = dir().appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: dest.path) { return call.resolve(["path": dest.path]) }
-        URLSession.shared.downloadTask(with: u) { tmp, resp, err in
+        var request = URLRequest(url: u)
+        request.allowsCellularAccess = !wifiOnly
+        URLSession.shared.downloadTask(with: request) { tmp, resp, err in
             guard let tmp = tmp, err == nil, ((resp as? HTTPURLResponse)?.statusCode ?? 200) < 400 else { return call.reject(err?.localizedDescription ?? "download failed") }
             try? FileManager.default.removeItem(at: dest)
             do { try FileManager.default.moveItem(at: tmp, to: dest); call.resolve(["path": dest.path]) }

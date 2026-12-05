@@ -162,7 +162,7 @@ async function saveTrack(t, { sync = true } = {}) {
   S.tracks.set(t.id, t); S.indexDirty = true; S.ver++;
   try { await db.put('tracks', t.id, t); } catch (e) { if (isQuotaError(e)) quotaWarning(); throw e; }
   tell({ k: 'track', id: t.id });
-  if (sync && S.user && t.cloud) cloud.saveTrack(t).catch(e => syncFailed(e));
+  if (sync && S.user && t.cloud && !missingCloudTracks.has(t.id)) cloud.saveTrack(t).catch(e => syncFailed(e));
 }
 async function savePlaylist(p) {
   p.updatedAt = Date.now();
@@ -370,6 +370,7 @@ async function boot() {
   for (const t of await kv.get('ext', [])) { if (t.kind === 'episode') t.title = pods.tidy(t.title); S.ext.set(t.id, t); }
   // YouTube recitations are off (ads); Imam Feysal comes back once his recitations are downloaded audio
   S.pod = await kv.get('pod', { subs: [], prog: {}, saved: {} });
+  pinnedPlaylists = new Set(await kv.get('pinnedPlaylists', []));
   S.quranSpot = await kv.get('quranSpot', null);
   S.recentHits = await kv.get('recentHits', []);
   S.marks = await kv.get('marks', []);
@@ -424,11 +425,14 @@ async function boot() {
   // songs that couldn't upload earlier (bad Wi-Fi, signed out) go up on their own
   setInterval(() => autoUpload(), 5 * 60 * 1000);
   setTimeout(autoOffline, 20000); setInterval(autoOffline, 15 * 60 * 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); resumeCloud(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - (S.lastDown || 0) > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
-  addEventListener('fof-native-resume', () => { checkVersion(); resumeCloud(); });
+  setInterval(syncPinnedPlaylists, 60000);
+  navigator.connection?.addEventListener?.('change', syncPinnedPlaylists);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkVersion(); resumeCloud(); syncPinnedPlaylists(); if (S.folder && Date.now() - (S.lastScan || 0) > 30000) scanFolder(); liveCheck(); liveHello(); if (S.user && Date.now() - (S.lastDown || 0) > 60000) syncDown(); else pullLight(); } else { flushListen(); savePlayer(true); queueStatePush(true); } });
+  addEventListener('fof-native-resume', () => { checkVersion(); resumeCloud(); syncPinnedPlaylists(); });
   addEventListener('pageshow', e => { if (e.persisted) checkVersion(); });
   addEventListener('focus', () => { checkVersion(); liveCheck(); liveHello(); pullLight(); });
-  window.addEventListener('online', () => { checkVersion(); resumeCloud(); if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
+  window.addEventListener('offline', renderSyncView);
+  window.addEventListener('online', () => { checkVersion(); resumeCloud(); syncPinnedPlaylists(); renderSyncView(); if (S.user) { syncDown(); setTimeout(autoUpload, 5000); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (IN_APP) { renewReminder(); siriHooks(); }
   setTimeout(() => { try { checkWants(); } catch {} }, 6000);
@@ -470,7 +474,7 @@ function useCloudSession(session) {
   if (S.user.id !== was) {
     liveStart();
     syncDown().then(() => setTimeout(autoUpload, 5000));
-    if (S.route === 'settings' || S.route === 'import') render();
+    renderSyncView();
   }
 }
 function recoverCloudSession() {
@@ -524,35 +528,51 @@ async function initCloud() {
     }
     await recoverCloudSession();
   } catch (e) { checkLibraryFailed = true; console.warn('cloud', e); }
-  finally { checkAuthPending = false; if (S.route === 'import' && S.param === 'check') render(); }
+  finally { checkAuthPending = false; renderSyncView(); }
 }
 
-let artRepaired = false;
-async function syncDown() {
+function renderSyncView() {
+  if (['songs', 'imports', 'settings', 'import'].includes(S.route)) render();
+}
+let artRepaired = false, librarySync;
+const missingCloudTracks = new Set();
+function syncDown() {
+  if (!S.user || !navigator.onLine) return Promise.resolve(false);
+  if (!librarySync) librarySync = pullLibrary().finally(() => { librarySync = null; renderSyncView(); });
+  return librarySync;
+}
+async function pullLibrary() {
   if (!S.user) return;
   try {
     checkPulls++;
-    if (S.route === 'import' && S.param === 'check') render();
+    renderSyncView();
+    const started = Date.now();
     const rows = await cloud.pullTracks();
+    if (!rows) throw new Error('Sign in to sync your library');
     if (rows) {
       let changed = false;
       for (const r of rows) {
         const local = T(r.id);
         if (r.deleted) { if (local) { await removeLocal(r.id); changed = true; } continue; }
-        const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
+        const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloudPublishedAt: local?.cloudPublishedAt, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
         if (!merged.edited && !merged.reviewed && merged.category === 'Music') merged.title = meta.stripClipRange(merged.title) || merged.title;
         if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
       }
       const needArt = rows.filter(r => !r.deleted && !S.art.has(r.id)).map(r => r.id);
       if (needArt.length) {
         const isR2 = id => T(id)?.store === 'r2' || cloud.r2On();
-        await cloud.fileUrls(needArt.filter(isR2).map(id => 'art/' + id), true);
-        await cloud.fileUrls(needArt.filter(id => !isR2(id)).map(id => 'art/' + id));
-        changed = true; cacheCloudArt(needArt);
+        Promise.all([
+          cloud.fileUrls(needArt.filter(isR2).map(id => 'art/' + id), true),
+          cloud.fileUrls(needArt.filter(id => !isR2(id)).map(id => 'art/' + id)),
+        ]).then(() => cacheCloudArt(needArt)).catch(e => console.warn('cloud artwork', e));
       }
       // Anything this device got from the cloud that the cloud no longer has was removed on another device, so it goes here too
-      const inCloud = new Set(rows.filter(r => !r.deleted).map(r => r.id));
-      if (rows.length >= 20) for (const t of [...S.tracks.values()]) if (t.cloud && !inCloud.has(t.id) && Date.now() - (t.addedAt || 0) > 600000) { await removeLocal(t.id); changed = true; }
+      const inCloud = new Set(rows.map(r => r.id));
+      missingCloudTracks.clear();
+      for (const t of S.tracks.values()) {
+        if (t.local && t.cloud && !inCloud.has(t.id) && !uploadingTracks.has(t.id) && !(t.cloudPublishedAt >= started)) missingCloudTracks.add(t.id);
+      }
+      if (rows.length >= 20) for (const t of [...S.tracks.values()]) if (t.cloud && !t.local && !inCloud.has(t.id) && Date.now() - (t.addedAt || 0) > 600000) { await removeLocal(t.id); changed = true; }
       if (changed) { S.ver++; S.indexDirty = true; bgRender(); }
     }
     const pls = await cloud.pullPlaylists();
@@ -576,9 +596,11 @@ async function syncDown() {
     migrateToR2();
     setTimeout(pullIncoming, 4000);
     if (!artRepaired) { artRepaired = true; repairArt(); }
-    checkLibraryFailed = !rows;
-  } catch (e) { checkLibraryFailed = true; syncFailed(e); }
-  finally { checkPulls--; if (S.route === 'import' && S.param === 'check') render(); }
+    checkLibraryFailed = false;
+    syncPinnedPlaylists();
+    return true;
+  } catch (e) { checkLibraryFailed = true; syncFailed(e); return false; }
+  finally { checkPulls--; }
 }
 function mergeState(d) {
   const seen = new Set(S.log.map(e => e.id + e.at));
@@ -592,7 +614,7 @@ function mergeState(d) {
   if (d.settings && (d.settingsAt || 0) > (S.settingsAt || 0)) { S.settings = { ...S.settings, ...d.settings }; S.settingsAt = d.settingsAt; kv.set('settings', S.settings); kv.set('settingsAt', S.settingsAt); applySettings(); }
   if (d.pod) {
     const subs = [...S.pod.subs]; for (const x of d.pod.subs || []) if (!subs.some(y => y.id === x.id)) subs.push(x);
-    const prog = { ...S.pod.prog }; for (const [k, v] of Object.entries(d.pod.prog || {})) if (!prog[k] || (v.at || 0) > (prog[k].at || 0)) prog[k] = v;
+    const prog = cloud.mergeListeningProgress(d.pod.prog, S.pod.prog);
     S.pod = { ...S.pod, subs, prog }; kv.set('pod', S.pod);
   }
   for (const e of d.eps || []) if (!S.ext.has(e.id)) S.ext.set(e.id, e);
@@ -717,12 +739,13 @@ function route(ev) {
   const i = h.indexOf('/');
   S.route = i < 0 ? h : h.slice(0, i);
   S.param = i < 0 ? '' : h.slice(i + 1);
-  const libRoutes = ['songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import', 'dz-artist', 'dz-album'];
+  const libRoutes = ['imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import', 'dz-artist', 'dz-album'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
     a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
   });
   $$('#sidebar-playlists .nav-link').forEach(a => a.classList.toggle('active', (S.route === 'playlist' || S.route === 'smart') && a.dataset.pl === S.param));
+  if (S.route !== 'review') stopTrackPreview();
   render();
   const y = S.freshNav ? 0 : (S.scroll[location.hash] || 0);
   S.freshNav = false;
@@ -1420,7 +1443,7 @@ const SORTS = {
 };
 function sorted(ts, key, dir) { const f = SORTS[key] || SORTS.added; return [...ts].sort((a, b) => f(a, b) * dir); }
 VIEWS.songs = () => {
-  const all = visible(); if (!all.length) return `<div class="page-head"><h1>Songs</h1></div>${emptyLib()}`;
+  const all = visible(); if (!all.length) return `<div class="page-head"><h1>Songs</h1></div>${librarySyncStatus()}${emptyLib()}`;
   const cats = [...new Set(all.map(t => t.category))];
   const [cat, filter] = [cats.includes(S.param) ? S.param : '', S.songFilter || ''];
   let list = all.filter(t => !cat || t.category === cat);
@@ -1435,10 +1458,44 @@ VIEWS.songs = () => {
     <div class="song-tools"><div class="chips sort-chips">${SONG_SORTS.map(([key, l]) => `<button class="chip ${key === sk ? 'on' : ''}" data-action="song-sort" data-id="${key}">${l}</button>`).join('')}</div>
       <div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="song-filter" placeholder="Filter songs" value="${esc(filter)}"></div></div>
     ${cats.length > 1 ? `<div class="chips cat-chips">${['', ...cats].map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-href="songs${c ? '/' + esc(c) : ''}">${esc(c || 'All')}</button>`).join('')}</div>` : ''}
-    ${reviewCount ? `<button class="chip" data-href="review">Check track details (${reviewCount})</button>` : ''}
+    ${librarySyncStatus()}
+    <div class="chips"><a class="chip" href="#/imports">Recent imports</a>
+    ${reviewCount ? `<a class="chip" href="#/review">Check track details (${reviewCount})</a>` : ''}</div>
     <div class="list-meta muted">${count(list.length)} · ${total(list)}</div>
     ${letters.length > 3 ? `<nav class="az-bar" aria-label="Jump to letter">${AZ.map(l => `<button data-action="az" data-id="${l}" class="${letters.includes(l) ? '' : 'off'}">${l}</button>`).join('')}</nav>` : ''}
     ${trackRows(list, { key: k, context: cat || 'Songs', cols: ['album', ...(list.some(t => Date.now() - (t.addedAt || 0) > DAY) ? ['added'] : [])], sortKey: S.settings.songSort, sortDir: S.settings.songDir, sortScope: 'songs' })}`;
+};
+function librarySyncStatus({ showLast = false } = {}) {
+  if (!cloud.cloudConfigured()) return '';
+  const state = checkAuthPending ? 'Checking your account…'
+    : !S.user ? 'Sign in to receive new songs'
+    : !navigator.onLine ? 'Offline · sync will resume when you reconnect'
+    : checkPulls ? 'Syncing your library…'
+    : checkLibraryFailed ? 'Library sync is delayed'
+    : showLast ? S.lastDown ? 'Library last synced ' + new Date(S.lastDown).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'Waiting for the first library sync'
+    : '';
+  if (!state) return '';
+  const action = !S.user && !checkAuthPending ? '<a class="btn small" href="#/settings/account">Sign in</a>'
+    : S.user && navigator.onLine && !checkPulls ? '<button class="btn small" data-action="sync">Sync now</button>' : '';
+  return `<div class="folder-card"><div class="fc-text" role="status"><b>${esc(state)}</b></div>${action}</div>`;
+}
+
+VIEWS.imports = () => {
+  const recent = [...S.tracks.values()].sort(byAdded).slice(0, 40);
+  const active = IMP.jobs.filter(j => !j.trackId && !['skip', 'done'].includes(j.state));
+  return `${back()}<div class="page-head"><h1>Recent imports</h1></div>${librarySyncStatus({ showLast: true })}
+    ${active.length ? `<div class="import-list">${active.slice(0, 40).map(importRow).join('')}</div>` : ''}
+    <div class="import-list">${recent.map(t => {
+      const missing = missingCloudTracks.has(t.id);
+      const pending = (!t.cloud || missing) && t.local;
+      const status = uploadingTracks.has(t.id) ? 'Uploading…' : missing ? 'Cloud copy missing' : t.cloud ? 'Ready on other devices'
+        : t.uploadFailed ? 'Upload failed' : !S.user ? 'On this device · sign in to sync' : 'Waiting to upload';
+      return `<div class="import-row"><div class="th"><img src="${artOf(t)}" alt=""></div>
+        <div class="ellipsis"><div class="strong ellipsis">${esc(t.title)}</div><div class="muted ellipsis">${esc(t.artist)} · ${esc(ago(t.addedAt))}</div></div>
+        <div class="import-track-actions"><span class="st">${esc(status)}</span>
+        ${needsReview(t) ? '<a class="btn small ghost" href="#/review">Check track details</a>' : ''}
+        ${pending && S.user && navigator.onLine && !uploadingTracks.has(t.id) ? `<button class="btn small ghost" data-action="retry-import-upload" data-id="${esc(t.id)}">${t.uploadFailed || missing ? 'Retry' : 'Upload'}</button>` : ''}</div></div>`;
+    }).join('')}</div>${!recent.length && !active.length ? '<p class="muted">New imports will appear here.</p>' : ''}`;
 };
 const SONG_SORTS = [['added', 'Recently Added'], ['title', 'A–Z'], ['artist', 'Artist'], ['plays', 'Most Played']];
 const AZ = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '#'];
@@ -1536,6 +1593,7 @@ VIEWS.playlist = () => {
   return `${collHead({ img: null, custom: S.plCovers.get(p.id), tracks: p.tracks.map(id => T(id)).filter(Boolean), eyebrow: 'Playlist', title: p.name, ctxRoute: 'playlist/' + p.id,
       meta: p.tracks.length ? `${count(p.tracks.length)} · ${total(p.tracks.map(id => T(id)).filter(Boolean))}` : 'Add songs from any song’s ••• menu, or the Add songs button.',
       actions: `${dlButton(p.tracks.map(id => T(id)).filter(Boolean))}<button class="btn ghost" data-action="pl-add-songs" data-pl="${p.id}"><svg><use href="#i-plus"/></svg>Add songs</button><button class="icon-btn" data-action="playlist-menu" data-pl="${p.id}" aria-label="Playlist options"><svg><use href="#i-more"/></svg></button>` })}
+    ${playlistOfflineStatus(p)}
     ${growBox(p)}
     ${p.tracks.length ? `<div class="toolbar"><div class="seg">${[['custom', 'Custom order'], ['title', 'Title'], ['artist', 'Artist'], ['added', 'Recently added']].map(([k, l]) => `<button class="${k === sort ? 'on' : ''}" data-action="pl-sort" data-pl="${p.id}" data-sort="${k}">${l}</button>`).join('')}</div>
       <div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="pl-filter" data-pl="${p.id}" placeholder="Find in playlist" value="${esc(f)}"></div></div>
@@ -1633,7 +1691,55 @@ function needsReview(t, always = false) {
   return !!(o && !meta.isReliable(o) && o.artist && fold(o.artist) === fold(t.artist) && !/\s[-–—]\s/.test(o.title || ''));
 }
 const reviewList = (always = false) => [...S.tracks.values()].filter(t => needsReview(t, always)).sort(byAdded);
+let trackPreview, previewTimer, previewGeneration = 0;
+function stopTrackPreview() {
+  previewGeneration++;
+  clearTimeout(previewTimer);
+  if (trackPreview) {
+    trackPreview.pause();
+    if (trackPreview.src.startsWith('blob:')) URL.revokeObjectURL(trackPreview.src);
+    trackPreview.removeAttribute('src'); trackPreview.load(); trackPreview = null;
+  }
+}
+async function previewTrack(id) {
+  const t = T(id); if (!t) return;
+  if (trackPreview?.dataset.id === id) return stopTrackPreview();
+  stopTrackPreview();
+  const generation = previewGeneration;
+  try {
+    const file = t.local && await db.get('audio', id);
+    const url = file ? URL.createObjectURL(file) : t.cloud && S.user ? await cloud.fileUrl('audio/' + id, t.store === 'r2' || cloud.r2On()) : await srcFor(t);
+    if (!url || generation !== previewGeneration) { if (file && url) URL.revokeObjectURL(url); return; }
+    engine.el.pause();
+    const audio = new Audio(url); audio.dataset.id = id; trackPreview = audio;
+    audio.addEventListener('ended', () => { if (trackPreview === audio) stopTrackPreview(); }, { once: true });
+    await audio.play();
+    if (generation === previewGeneration) previewTimer = setTimeout(stopTrackPreview, 15000);
+  } catch { if (generation === previewGeneration) { stopTrackPreview(); toast('Couldn’t play this preview'); } }
+}
+const trackSuggestions = new Map();
+async function findReviewSuggestion(id, button) {
+  const t = T(id); if (!t) return;
+  button.disabled = true;
+  try {
+    const blob = t.local ? await db.get('audio', id) : null;
+    const found = await within(findSong({ title: t.title, artist: t.artist }, { blob, duration: t.duration }), 20000, null);
+    if (!found) return toast('No confident match. You can edit the fields and keep your changes.');
+    trackSuggestions.set(id, found);
+    render();
+  } finally { button.disabled = false; }
+}
+async function acceptReviewSuggestion(id, button) {
+  const found = trackSuggestions.get(id); const row = button.closest('.rv');
+  if (!found || !row) return;
+  row.querySelector('[data-f=title]').value = found.title;
+  row.querySelector('[data-f=artist]').value = found.artist;
+  await saveReview(id, { approve: true });
+  trackSuggestions.delete(id);
+  render();
+}
 function reviewRow(t) {
+  const suggestion = trackSuggestions.get(t.id);
   const chan = t.original?.artist && fold(t.original.artist) === fold(t.artist) ? t.artist : '';
   return `<div class="rv" data-rv="${t.id}">
     <button class="rv-art" data-action="rv-art" data-id="${t.id}" title="Change artwork"><img src="${artOf(t)}" alt=""><span>Change</span></button>
@@ -1641,9 +1747,10 @@ function reviewRow(t) {
       <input class="input rv-title" value="${esc(t.title)}" aria-label="Title" data-f="title">
       <input class="input rv-artist ${t.artist === 'Unknown Artist' ? 'empty' : ''}" value="${esc(t.artist === 'Unknown Artist' ? '' : t.artist)}" placeholder="Who is the artist?" aria-label="Artist" data-f="artist" list="artist-list">
       <div class="rv-meta"><span class="dim ellipsis">${esc(t.original?.file || t.file || '')}</span>${chan ? `<button class="link" data-action="rv-channel" data-id="${t.id}" data-name="${esc(chan)}">Is “${esc(chan)}” a channel, not the artist?</button>` : ''}</div>
+      ${suggestion ? `<div class="rv-meta"><span>Suggested: ${esc(suggestion.title)} · ${esc(suggestion.artist)}</span><button class="link" data-action="rv-accept" data-id="${t.id}">Accept match</button></div>` : ''}
       <div class="chips small">${GENRES.slice(0, 10).map(g => `<button class="chip ${t.genre === g ? 'on' : ''}" data-action="rv-genre" data-id="${t.id}" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>
     </div>
-    <div class="rv-actions"><button class="btn small" data-action="play-one" data-id="${t.id}" aria-label="Play"><svg><use href="#i-play"/></svg></button><button class="btn small primary" data-action="rv-ok" data-id="${t.id}">Keep</button></div>
+    <div class="rv-actions"><button class="btn small" data-action="rv-preview" data-id="${t.id}">Preview</button><button class="btn small ghost" data-action="rv-suggest" data-id="${t.id}">Find match</button><button class="btn small primary" data-action="rv-ok" data-id="${t.id}">Keep</button></div>
   </div>`;
 }
 VIEWS.review = () => {
@@ -1668,8 +1775,8 @@ async function saveReview(id, { approve = false } = {}) {
   }
   if (artist && before !== artist && t.original?.artist && fold(t.original.artist) === fold(before) && !S.channels.includes(before) && meta.looksLikeChannel(before)) { S.channels.push(before); kv.set('channels', S.channels); }
   t.category = meta.categorize(t);
-  learnFix(t, { title: beforeTitle, artist: before });
-  if (approve) t.reviewed = true;
+  learnFix(t, { title: beforeTitle, artist: before }, { confirmed: approve });
+  if (approve) { t.reviewed = true; t.edited = true; }
   if (t.designedCover && (title || artist)) { const art = await meta.makeCover(t.title, t.artist, t.category); await setArt(t, art); }
   S.ver++; await saveTrack(t);
   if (approve && artist && artist !== 'Unknown Artist' && navigator.onLine && !t.matched) {
@@ -1736,7 +1843,7 @@ VIEWS.import = () => {
   const signedOut = cloud.cloudConfigured() && !S.user;
   const st = IMP;
   const failed = st.jobs.filter(j => j.state === 'error');
-  return `<div class="page-head"><div><h1>Add Music</h1></div></div>${addTabs('files')}<div class="lede add-lede">MP3, M4A, AAC, FLAC or WAV</div>
+  return `<div class="page-head"><div><h1>Add Music</h1></div><a class="btn ghost" href="#/imports">Recent imports</a></div>${addTabs('files')}<div class="lede add-lede">MP3, M4A, AAC, FLAC or WAV</div>
     <div class="drop" id="drop">
       <div class="drop-icon"><svg><use href="#i-upload"/></svg></div>
       <div class="drop-text"><h2>${IS_IOS ? 'Add songs from Files' : 'Drop a folder or songs here'}</h2><p>${IS_IOS ? 'Choose songs from Files.' : 'Drop songs or a folder here.'}</p></div>
@@ -1762,6 +1869,7 @@ function importRow(j) {
 }
 let statT;
 function updateImportRow(j) {
+  if (S.route === 'imports') bgRender();
   const el = document.getElementById('imp-' + j.key); if (el) el.outerHTML = importRow(j);
   clearTimeout(statT); statT = setTimeout(() => { const s = $('#imp-stats'); if (s) s.innerHTML = impStats(); }, 80);
 }
@@ -1828,7 +1936,7 @@ async function importOne(j, known) {
   }
   known.hashes.add(hash);
   const tags = await meta.readTags(f);
-  const names = applyFixes(meta.cleanNames(tags, f.name, knownArtists(), S.channels), { file: f.name, title: tags.title });
+  const names = applyFixes(meta.cleanNames(tags, f.name, knownArtists(), S.channels), { file: f.name, title: tags.title, hash });
   const reliable = meta.isReliable(tags) || !!names.fixed;
   const t = {
     id: hash, hash, ...(meta.isReliable(tags) && !names.fixed ? { title: tags.title, artist: tags.artist, album: tags.album } : names),
@@ -1864,6 +1972,7 @@ async function importOne(j, known) {
   await db.put('audio', t.id, f);
   await setArt(t, artBlob);
   await saveTrack(t, { sync: false });
+  j.trackId = t.id;
   if (t.narrator) await replaceOlderReading(t);
   Object.assign(j, { title: t.title, artist: t.artist, art: artOf(t) });
   if (S.user) {
@@ -1920,12 +2029,42 @@ async function cleanNarrationLeftovers() {
   await kv.set('narrationClean2', true); if (junk.length) { S.ver++; render(); }
   await removeIslamicBooks();
 }
-async function uploadTrack(t, audioBlob, artBlob) {
-  const where = await cloud.uploadFile('audio/' + t.id, audioBlob);
-  if (artBlob) await cloud.uploadFile('art/' + t.id, artBlob);
-  t.store = where === 'r2' ? 'r2' : 'sb';
-  t.cloud = true;
-  await saveTrack(t);
+const uploadingTracks = new Map();
+function uploadTrack(t, audioBlob, artBlob) {
+  if (uploadingTracks.has(t.id)) return uploadingTracks.get(t.id);
+  const task = publishTrack(t, audioBlob, artBlob).finally(() => { uploadingTracks.delete(t.id); renderSyncView(); });
+  uploadingTracks.set(t.id, task);
+  renderSyncView();
+  return task;
+}
+async function publishTrack(t, audioBlob, artBlob) {
+  try {
+    const where = await cloud.uploadFile('audio/' + t.id, audioBlob);
+    if (!where) throw new Error('Sign in to upload');
+    if (artBlob) await cloud.uploadFile('art/' + t.id, artBlob).catch(e => console.warn('upload artwork', e));
+    const { uploadFailed, ...data } = t;
+    if (!(await cloud.saveTrack({ ...data, store: where, cloud: true }))) throw new Error('Cloud library entry was not saved');
+    Object.assign(t, { store: where, cloud: true, cloudPublishedAt: Date.now() });
+    missingCloudTracks.delete(t.id);
+    delete t.uploadFailed;
+    await saveTrack(t, { sync: false });
+  } catch (e) {
+    if (!t.cloud) {
+      t.uploadFailed = true;
+      await saveTrack(t, { sync: false }).catch(() => {});
+    }
+    throw e;
+  }
+}
+async function retryImportUpload(id) {
+  const t = T(id);
+  if (!t?.local || !S.user || t.cloud && !missingCloudTracks.has(id)) return;
+  try {
+    const [audio, art] = await Promise.all([db.get('audio', id), db.get('art', id)]);
+    if (!audio) return toast('Original file is missing on this device');
+    await uploadTrack(t, audio, art);
+    toast('Ready on other devices');
+  } catch (e) { toast(friendlyError(e, 'Upload failed. Try again.')); }
 }
 
 /* =====================================================================
@@ -1962,7 +2101,71 @@ async function migrateToR2() {
 /* =====================================================================
    Offline: keep songs on this device (phone)
    ===================================================================== */
-let downloading = false;
+let downloading = false, pinnedPlaylists = new Set(), pinWork;
+function playlistOfflineStatus(p) {
+  const ids = [...new Set(p.tracks)];
+  if (!ids.length && !pinnedPlaylists.has(p.id)) return '';
+  const pinned = pinnedPlaylists.has(p.id);
+  const ready = ids.filter(id => { const t = T(id); return t && isOff(t); }).length;
+  const waiting = pinned && ready < ids.length ? ' · remaining tracks download when Wi-Fi is available' : '';
+  return `<div class="folder-card"><div class="fc-text"><b>${ready} of ${ids.length} ready offline</b><span>On this device${waiting}</span></div>
+    <button class="btn small" data-action="pin-playlist" data-id="${esc(p.id)}" aria-pressed="${pinned}">${pinned ? 'Stop keeping offline' : 'Keep offline'}</button></div>`;
+}
+async function togglePinnedPlaylist(id) {
+  if (!S.playlists.has(id)) return;
+  if (pinnedPlaylists.has(id)) pinnedPlaylists.delete(id);
+  else pinnedPlaylists.add(id);
+  await kv.set('pinnedPlaylists', [...pinnedPlaylists]);
+  render();
+  syncPinnedPlaylists();
+}
+function syncPinnedPlaylists() {
+  if (pinWork || downloading || !navigator.onLine || !S.user || !pinnedPlaylists.size) return pinWork;
+  pinWork = oneTab('offline', downloadPinnedPlaylists).catch(e => console.warn('playlist offline', e)).finally(() => {
+    pinWork = null;
+    if (S.route === 'playlist') render();
+  });
+  return pinWork;
+}
+async function downloadPinnedPlaylists() {
+  const onKnownWifi = () => ['wifi', 'ethernet'].includes(navigator.connection?.type) || (!IS_IOS && !NATIVE && onWifi());
+  if (downloading || (!NATIVE && !onKnownWifi())) return;
+  const tracks = () => new Set([...pinnedPlaylists].flatMap(id => S.playlists.get(id)?.tracks || []));
+  downloading = true;
+  try {
+    await checkOffPaths();
+    const cap = offSet().limitGB ? offSet().limitGB * 1e9 : Infinity;
+    let used = [...S.tracks.values()].filter(isOff).reduce((n, t) => n + (t.size || 0), 0);
+    for (const id of tracks()) {
+      if (!navigator.onLine || !S.user || (!NATIVE && !onKnownWifi())) break;
+      if (!tracks().has(id)) continue;
+      const t = T(id); if (!t?.cloud || isOff(t)) continue;
+      const size = t.size || (t.duration || 200) * 24000;
+      if (used + size > cap) continue;
+      try {
+        const url = await cloud.fileUrl('audio/' + id, t.store === 'r2' || cloud.r2On());
+        if (!url) continue;
+        if (NATIVE) {
+          const name = 'song-' + id + '.' + songExt(t);
+          const result = await NATIVE.downloadOnWifi({ url, name });
+          if (!result?.path) break;
+          S.offPaths[id] = { path: result.path, name, size };
+          await kv.set('offPaths', S.offPaths);
+        } else {
+          const response = await fetch(url);
+          if (!response.ok) continue;
+          const audio = await response.blob();
+          if (!audio.size) continue;
+          await db.put('audio', id, audio);
+          t.local = true; t.downloaded = true;
+          await saveTrack(t, { sync: false });
+        }
+        used += size;
+        if (S.route === 'playlist') bgRender();
+      } catch (e) { if (isQuotaError(e)) quotaWarning(); if (NATIVE || isQuotaError(e)) break; }
+    }
+  } finally { downloading = false; }
+}
 async function downloadSongs(ids, label) {
   if (downloading) return toast('Already downloading…');
   const ts = ids.map(id => T(id)).filter(t => t && t.cloud && !t.local);
@@ -2240,7 +2443,7 @@ VIEWS.settings = () => {
       return `<div class="settings-group">
         <div class="set-row"><div class="lbl"><b>${esc(S.user.email)}</b><span>Signed in. Your library, playlists, likes and listening history sync to every device you sign in on.</span></div><button class="btn ghost" data-action="sign-out">Sign out</button></div>
         <div class="set-row"><div class="lbl"><b>Your name</b><span>Used for the greeting on Home</span></div><input class="input set-name" id="set-name" value="${esc(S.settings.name || '')}" placeholder="First name" autocomplete="given-name" maxlength="30"></div>
-        <div class="set-row"><div class="lbl"><b>Sync</b><span>${S.lastSync ? 'Last synced ' + new Date(S.lastSync).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'Not synced yet'}${navigator.onLine ? '' : ' · offline'}</span></div><button class="btn" data-action="sync">Sync now</button></div>
+        <div class="set-row"><div class="lbl"><b>Sync</b><span>${S.lastDown ? 'Library last synced ' + new Date(S.lastDown).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'Not synced yet'}${navigator.onLine ? '' : ' · offline'}</span></div><button class="btn" data-action="sync">Sync now</button></div>
         ${localOnly ? `<div class="set-row"><div class="lbl"><b>${count(localOnly)} only on this device</b><span>Upload them so your other devices can play them too</span></div><button class="btn primary" data-action="upload-local">Upload</button></div>` : ''}
         <div class="set-row"><div class="lbl"><b>Password</b><span>Change the password for this account</span></div><button class="btn ghost" data-action="change-pass">Change</button></div></div>`;
     },
@@ -2289,15 +2492,17 @@ function current() { return T(P.queue[P.idx]); }
 
 async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   const t = T(id); if (!t) return false;
+  stopTrackPreview();
   flushListen();
   const src = await srcFor(t);
   if (!src) {
     if (!quiet) toast(!t.local && t.cloud && !S.user ? 'Sign in to play songs from your cloud library' : !navigator.onLine && t.cloud ? 'You’re offline and this song isn’t saved on this device' : t.cloud && cloud.lastFileError ? `Couldn’t reach your music (${cloud.lastFileError}). Try again in a moment.` : (isBook(t) ? 'This chapter isn’t on this device yet. It’ll be ready once it syncs.' : 'This song isn’t available on this device'));
     return false;
   }
+  P.progressTrack = t.id;
   P.preloadFor = null; P.fadeStarted = false; P.counted = false; P.lyrics = null; P.lyricLine = -1; P.follow = true; if (P.resumeId !== id) { P.resumeAt = 0; P.resumeId = null; }
-  if (isBook(t)) { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 5) { P.resumeAt = pr.t; P.resumeId = t.id; } bookSpeed(true); } else if (P.bookRate) bookSpeed(false);
-  if (t.kind === 'episode') { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 5) { P.resumeAt = pr.t; P.resumeId = t.id; } }
+  if (isBook(t)) { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 0) { P.resumeAt = pr.t; P.resumeId = t.id; } bookSpeed(true); } else if (P.bookRate) bookSpeed(false);
+  if (t.kind === 'episode' || t.category === 'Talks & Lectures') { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 0) { P.resumeAt = pr.t; P.resumeId = t.id; } }
   paintNow(t);
   try { const pr = engine.load(src, { gainDb: gainFor(t), autoplay }); if (NATIVE && !engine.ytOn) natMark(engine.i, t.id); await pr; }
   catch (e) { if (e.name === 'NotAllowedError') { updatePlayIcons(); } else if (e.name !== 'AbortError') console.warn(e); }
@@ -2311,11 +2516,12 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   if (autoplay && S.bedtime > Date.now()) { S.bedtime = 0; setSleep(20); }
   return true;
 }
-async function playList(ids, start = 0, { shuffle = false, context = '', ctxRoute = '', mode = null, seed = null } = {}) {
+async function playList(ids, start = 0, { shuffle = false, context = '', ctxRoute = '', mode = null, seed = null, ordered = false } = {}) {
   ids = ids.filter(id => T(id));
   if (!ids.length) return;
   if (shuffle) P.shuffle = true;
-  if (P.shuffle) { const first = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[start]; ids = [first, ...shuffleArr(ids.filter(x => x !== first))]; start = 0; }
+  if (!ordered && P.shuffle) { const first = shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[start]; ids = [first, ...shuffleArr(ids.filter(x => x !== first))]; start = 0; }
+  saveCurrentListeningSpot();
   Object.assign(P, { queue: ids, idx: start, autoAdded: new Set(), context, contextRoute: ctxRoute, mode, seed });
   if (ctxRoute) recordCtx(ctxRoute, context);
   updateModes();
@@ -2349,19 +2555,20 @@ async function next(auto = false) {
   if (auto && P.repeat === 'one') { engine.el.currentTime = 0; engine.el.play(); return; }
   const n = peekNext();
   if (!n) { if (auto) { engine.el.pause(); engine.el.currentTime = 0; toast('That’s the end of the queue'); } return; }
-  if (!auto) { try { noteSkip(); } catch (e) { console.warn('skip', e); } }
+  if (!auto) { saveCurrentListeningSpot(); try { noteSkip(); } catch (e) { console.warn('skip', e); } }
   P.idx = n.idx;
   const ok = await loadTrack(n.id);
   if (!ok && auto) next(true);
 }
 function prev() {
   if (engine.el.currentTime > 3 || P.idx <= 0) { engine.el.currentTime = 0; return; }
+  saveCurrentListeningSpot();
   P.idx--; loadTrack(P.queue[P.idx]);
 }
 /** Play again from exactly where you paused, even if the phone or browser let go of the song meanwhile. */
 function resumePlay() {
   const t = current(), el = engine.el;
-  if (t && el.paused) { const at = spotNow(); if (at > 1 && !(el.duration && at >= el.duration - 1)) { P.resumeId = t.id; P.resumeAt = at; if (Math.abs((el.currentTime || 0) - at) > 2) { try { el.currentTime = at; } catch {} } } }
+  if (t && el.paused) { const p = S.pod.prog[t.id]; const at = (isBook(t) || t.kind === 'episode' || t.category === 'Talks & Lectures') && p && !p.done ? p.t : spotNow(); if (at > 1 && !(el.duration && at >= el.duration - 1)) { P.resumeId = t.id; P.resumeAt = at; if (Math.abs((el.currentTime || 0) - at) > 2) { try { el.currentTime = at; } catch {} } } }
   return el.play()?.catch?.(() => {});
 }
 function toggle() {
@@ -2543,8 +2750,7 @@ function onTime() {
     if (cf && !P.fadeStarted && remain <= cf && remain > .4 && n && engine.hasSpare(n.id)) { P.fadeStarted = true; advanceTo(n.id, Math.min(cf, remain)); }
   }
   if (Math.floor(c) % 5 === 0) savePlayer();
-  if (t?.kind === 'episode' && d && !el.paused && Math.floor(c) % 5 === 0) podProgress(t, c, d);
-  if (isBook(t) && d && !el.paused && Math.floor(c) % 5 === 0) bookProgress(t, c, d);
+  if (!el.paused && Math.floor(c) % 5 === 0) saveCurrentListeningSpot();
   if ('mediaSession' in navigator && d && isFinite(d)) { try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: el.playbackRate || 1 }); } catch {} }
 }
 for (const el of engine.all) {
@@ -2554,13 +2760,14 @@ for (const el of engine.all) {
   el.addEventListener('play', mine(() => { P.tick = 0; updatePlayIcons(); }));
   el.addEventListener('playing', mine(() => { LIVE.helloAt = 0; if (!P.isPlaying) liveSay('take'); P.isPlaying = true; P.activeAt = Date.now(); }));
   // iPhone ignores a jump made before a song starts loading; make it once playback begins
-  el.addEventListener('playing', mine(() => { if (P.resumeAt && current()?.id === P.resumeId) { const at = P.resumeAt; P.resumeAt = 0; P.resumeId = null; if (Math.abs(el.currentTime - at) > 2 && (!el.duration || at < el.duration - 1)) el.currentTime = at; } }));
+  el.addEventListener('playing', mine(() => { if (P.resumeAt && current()?.id === P.resumeId) { const at = P.resumeAt; P.resumeAt = 0; P.resumeId = null; if (Math.abs(el.currentTime - at) > .2 && (!el.duration || at < el.duration)) el.currentTime = at; } }));
+  el.addEventListener('seeked', mine(() => saveCurrentListeningSpot(true)));
   el.addEventListener('pause', mine(() => { P.tick = 0; if (P.isPlaying) { P.isPlaying = false; P.activeAt = Date.now(); queueStatePush(); } updatePlayIcons(); savePlayer(); }));
   el.addEventListener('waiting', mine(() => $('#player').classList.add('buffering')));
   el.addEventListener('playing', mine(() => $('#player').classList.remove('buffering')));
   el.addEventListener('ended', mine(() => {
     if (P.mem && current()?.kind === 'ayah') { memStep(); return; }
-    { const t = current(); if (t?.kind === 'episode') podProgress(t, el.duration, el.duration); if (isBook(t)) bookProgress(t, el.duration, el.duration); }
+    { const t = current(); if (t?.kind === 'episode' || isBook(t) || t?.category === 'Talks & Lectures') saveListeningProgress(t, el.duration, el.duration, true); }
     if (P.sleepEnd) { clearSleep(); toast('Sleep timer ended'); return; }
     if (P.repeat === 'one') return next(true);
     if (P.preloadFor && engine.hasSpare(P.preloadFor)) return advanceTo(P.preloadFor, 0);
@@ -3169,13 +3376,14 @@ function confirmDelete(id) {
 /* Corrections you make are remembered: the same file name, or the same wrong artist, is fixed the same way next time. */
 const fixKey = o => fold(meta.prepRaw(String(o.file || o.title || '').replace(/\.[^.]+$/, '')));
 function applyFixes(base, o) {
-  const n = S.fixes.names[fixKey(o)]; if (n) return { ...base, ...n, fixed: true };
+  const n = (o.hash && S.fixes.names['recording:' + o.hash]) || S.fixes.names[fixKey(o)]; if (n) return { ...base, ...n, fixed: true };
   const a = S.fixes.artists[fold(base.artist || '')]; return a ? { ...base, artist: a } : base;
 }
-function learnFix(t, before) {
-  if (before.title === t.title && before.artist === t.artist) return;
+function learnFix(t, before, { confirmed = false } = {}) {
+  if (confirmed && (meta.isUnresolvedTitle(t.title) || meta.looksLikeChannel(t.artist, S.channels))) return;
+  if (!confirmed && before.title === t.title && before.artist === t.artist) return;
   const o = t.original || {};
-  const k = fixKey({ file: o.file || t.file, title: o.title }); if (k) S.fixes.names[k] = { title: t.title, artist: t.artist };
+  const k = confirmed && t.hash ? 'recording:' + t.hash : fixKey({ file: o.file || t.file, title: o.title }); if (k) S.fixes.names[k] = { title: t.title, artist: t.artist };
   // a wrong artist is remembered only when no confirmed song in the library really is by that artist
   const wrong = before.artist;
   if (wrong && wrong !== t.artist && !/^unknown/i.test(wrong) && !/^unknown/i.test(t.artist) && ![...S.tracks.values()].some(x => x !== t && x.artist === wrong && (x.matched || x.edited || x.reviewed))) S.fixes.artists[fold(wrong)] = t.artist;
@@ -3527,6 +3735,9 @@ document.addEventListener('click', async e => {
       case 'disconnect-folder': return disconnectFolder();
       case 'scan-folder': return scanFolder({ user: true });
       case 'clear-channels': S.channels = []; await kv.set('channels', []); queueStatePush(); return render();
+      case 'rv-preview': return previewTrack(id);
+      case 'rv-suggest': return findReviewSuggestion(id, a);
+      case 'rv-accept': return acceptReviewSuggestion(id, a);
       case 'rv-ok': { const row = a.closest('.rv'); await saveReview(id, { approve: true }); row?.classList.add('done'); setTimeout(() => { if (S.route === 'review') render(); }, 260); renderBadge(); return; }
       case 'rv-all': for (const t of reviewList(true)) { t.reviewed = true; await saveTrack(t); } render(); return toast('All marked as good');
       case 'rv-channel': return markChannel(a.dataset.name);
@@ -3595,6 +3806,8 @@ document.addEventListener('click', async e => {
       case 'check-update': { await checkVersion(); if (!$('#update-bar').classList.contains('show')) toast('You’re on the newest version'); return; }
       case 'refix-all': return refixAll();
       case 'upload-local': return uploadLocal();
+      case 'pin-playlist': return togglePinnedPlaylist(id);
+      case 'retry-import-upload': return retryImportUpload(id);
       case 'dup-remove': return confirmDelete(id);
       case 'dup-ignore': S.dupIgnore.push(a.dataset.key); kv.set('dupIgnore', S.dupIgnore); queueStatePush(); return render();
       case 'clear-device': return confirmSheet('Remove downloads?', 'Songs stay in your cloud library and stream when you play them.', 'Remove', async () => { for (const t of S.tracks.values()) if (t.cloud && t.local) { await db.del('audio', t.id); t.local = false; await saveTrack(t, { sync: false }); } render(); }, false);
@@ -3628,11 +3841,12 @@ document.addEventListener('click', async e => {
           await kv.set('authBackup', null);
           S.user = null;
           authNoticeShown = false;
+          missingCloudTracks.clear();
           render();
         } catch { toast('Couldn’t sign out. Try again.'); }
         finally { S.signingOut = false; }
         return;
-      case 'sync': await syncDown(); return toast(S.lastSync && Date.now() - S.lastSync < 5000 ? 'Up to date' : 'Couldn’t sync');
+      case 'sync': return toast(await syncDown() ? 'Library synced' : 'Couldn’t sync');
     }
     return;
   }
@@ -3648,7 +3862,7 @@ document.addEventListener('click', async e => {
   const qrow = e.target.closest('.track.q');
   if (qrow && !e.target.closest('button,.handle')) {
     if (qrow.dataset.hist) return insertNext([qrow.dataset.id]) || next();
-    if (qrow.dataset.qi) { P.idx = +qrow.dataset.qi; await loadTrack(P.queue[P.idx]); return renderQueue(); }
+    if (qrow.dataset.qi) { saveCurrentListeningSpot(); P.idx = +qrow.dataset.qi; await loadTrack(P.queue[P.idx]); return renderQueue(); }
     return;
   }
   const row = e.target.closest('.track[data-list]');
@@ -3713,7 +3927,7 @@ document.addEventListener('change', async e => {
   }
   if (files.length) await addChecks(lists);
 });
-document.addEventListener('change', e => { const rv = e.target.closest('.rv'); if (rv && e.target.dataset.f) saveReview(rv.dataset.rv); });
+
 let navIdx = -1;
 document.addEventListener('keydown', e => {
   const tgt = e.target;
@@ -3774,8 +3988,31 @@ boot();
    ===================================================================== */
 const PC = { shows: new Map(), eps: new Map(), topic: new Map(), loading: new Set(), q: '', results: null, suggest: [] };
 const icon = (n, cls = '') => `<svg class="${cls}"><use href="#i-${n}"/></svg>`;
-function podSave() { clearTimeout(podSave.t); podSave.t = setTimeout(() => { kv.set('pod', S.pod); queueStatePush(); }, 400); }
-function podProgress(t, c, d) { S.pod.prog[t.id] = { t: Math.round(c), d: Math.round(d), done: d - c < 30, at: Date.now() }; saveExt(t); podSave(); }
+function podSave(immediate = false) {
+  clearTimeout(podSave.t);
+  const persistSpot = () => { kv.set('pod', S.pod); queueStatePush(immediate); };
+  if (immediate) persistSpot(); else podSave.t = setTimeout(persistSpot, 400);
+}
+function saveListeningProgress(t, position, duration, finished = false, immediate = false) {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position)) return;
+  const time = Math.round(Math.max(0, Math.min(duration, position)) * 1000) / 1000;
+  const prev = S.pod.prog[t.id];
+  if (!finished && (prev?.reset && P.progressTrack !== t.id || P.resumeId === t.id && P.resumeAt > time || !time && (!prev || prev.t > 0))) {
+    if (immediate) podSave(true);
+    return;
+  }
+  if (!finished && prev?.done && time >= duration - 0.25) return;
+  if (prev?.t === time && prev.done === finished) { if (immediate) podSave(true); return; }
+  S.pod.prog[t.id] = { t: time, d: duration, done: finished, at: Date.now() };
+  if (t.kind === 'episode' && !S.ext.has(t.id)) saveExt(t);
+  podSave(immediate);
+}
+function saveCurrentListeningSpot(immediate = false) {
+  const track = current();
+  if (track && (P.progressTrack == null || P.progressTrack === track.id) && (isBook(track) || track.kind === 'episode' || track.category === 'Talks & Lectures')) {
+    saveListeningProgress(track, engine.el.currentTime, engine.el.duration, false, immediate);
+  }
+}
 const following = id => S.pod.subs.some(s => s.id === String(id));
 /** Fetches once, then redraws the page if you're still on it. */
 function podLoad(key, fn) {
@@ -3804,7 +4041,7 @@ function epRow(ep, { art = true } = {}) {
   return `<div class="pod-ep${current()?.id === ep.id ? ' playing' : ''}" data-action="pod-play" data-id="${esc(ep.id)}">
     ${art ? `<img class="pod-ep-art" loading="lazy" src="${esc(ep.art)}" alt="">` : ''}
     <div class="pod-ep-main"><div class="pod-ep-date">${esc(epDate(ep.date))}</div><div class="pod-ep-t">${esc(ep.title)}</div>${ep.about ? `<div class="pod-ep-d">${esc(ep.about.replace(/<[^>]+>/g, ' '))}</div>` : ''}
-      <div class="pod-ep-foot"><span class="pod-pill">${icon(current()?.id === ep.id && !engine.el.paused ? 'pause' : 'play')}${esc(timeLeft(ep))}</span>${pct && !pr.done ? `<span class="pod-bar"><i style="width:${pct}%"></i></span>` : ''}
+      <div class="pod-ep-foot"><span class="pod-pill">${icon(current()?.id === ep.id && !engine.el.paused ? 'pause' : 'play')}${esc(timeLeft(ep))}</span>${pr && !pr.done && pr.t > 0 ? `<span class="muted">At ${fmt(pr.t)}</span>` : ''}${pct && !pr.done ? `<span class="pod-bar"><i style="width:${pct}%"></i></span>` : ''}
       <button class="icon-btn small pod-dl${saved ? ' on' : ''}" data-action="pod-dl" data-id="${esc(ep.id)}" aria-label="${saved ? 'Saved on this device' : 'Save for offline'}">${icon(saved ? 'saved' : 'download')}</button></div></div></div>`;
 }
 function showTile(sh) { PC.shows.set(sh.id, sh); return `<a class="pod-show" href="#/show/${sh.id}"><img loading="lazy" src="${esc(sh.art)}" alt=""><div class="t ellipsis">${esc(sh.title)}</div>${sh.author && sh.author.toLowerCase() !== sh.title.toLowerCase() ? `<div class="s ellipsis">${esc(sh.author)}</div>` : ''}</a>`; }
@@ -3839,12 +4076,11 @@ function books() {
   return m;
 }
 const bookChapters = key => books().get(key) || [];
-function bookProgress(t, c, d) { S.pod.prog[t.id] = { t: Math.round(c), d: Math.round(d), done: d - c < 3, at: Date.now() }; podSave(); }
 /** Where you are in a book: the chapter you last listened to (or the next one if you finished it). */
 function bookSpot(key) {
   const ch = bookChapters(key); if (!ch.length) return null;
   let last = -1, at = 0;
-  ch.forEach((t, i) => { const p = S.pod.prog[t.id]; if (p && p.at > at) { at = p.at; last = i; } });
+  ch.forEach((t, i) => { const p = S.pod.prog[t.id]; if (p && !p.reset && p.at > at) { at = p.at; last = i; } });
   if (last < 0) return { i: 0, t: 0, started: false, at: 0 };
   const p = S.pod.prog[ch[last].id];
   if (p.done) return last + 1 < ch.length ? { i: last + 1, t: 0, started: true, at } : { i: 0, t: 0, started: true, finished: true, at };
@@ -3861,20 +4097,22 @@ async function bookPlay(key, id) {
   const ch = bookChapters(key); if (!ch.length) return;
   let i = id ? ch.findIndex(t => t.id === id) : -1;
   if (i < 0) { const sp = bookSpot(key); i = sp.i; }
-  if (current()?.id === ch[i].id) return toggle();
+  if (current()?.id === ch[i].id && !S.pod.prog[ch[i].id]?.reset) return toggle();
   const t = ch[i], p = S.pod.prog[t.id];
   if (id && p?.done) delete S.pod.prog[t.id]; // tapping a finished chapter plays it again from the start
-  await playList(ch.map(x => x.id), i, { context: t.album || 'Audiobook', ctxRoute: 'book/' + encodeURIComponent(key) });
+  await playList(ch.map(x => x.id), i, { context: t.album || 'Audiobook', ctxRoute: 'book/' + encodeURIComponent(key), ordered: true });
 }
 function bookRestart(key) {
   confirmSheet('Start this book over?', 'Your place in every chapter is cleared on all your devices.', 'Start over', async () => {
-    for (const t of bookChapters(key)) delete S.pod.prog[t.id];
+    for (const t of bookChapters(key)) S.pod.prog[t.id] = { t: 0, d: t.duration || 0, reset: true, done: false, at: Date.now() };
+    P.progressTrack = '';
     podSave(); render(); bookPlay(key);
   });
 }
-// save your exact spot the moment you pause or leave, not just every few seconds
-for (const el of engine.els) el.addEventListener('pause', () => { if (el !== engine.el) return; const t = current(), d = el.duration || 0, c = el.currentTime || 0; if (!t || !d) return; if (isBook(t)) bookProgress(t, c, d); else if (t.kind === 'episode') podProgress(t, c, d); });
-window.addEventListener('pagehide', () => { const t = current(), el = engine.el; if (t && el.duration && isBook(t)) bookProgress(t, el.currentTime, el.duration); });
+// Save progress immediately when the app suspends or playback pauses.
+for (const el of engine.els) el.addEventListener('pause', () => { if (el === engine.el) saveCurrentListeningSpot(true); });
+window.addEventListener('pagehide', () => saveCurrentListeningSpot(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveCurrentListeningSpot(true); });
 /** Books keep their own speed (many people listen faster); music always goes back to normal speed. */
 function bookSpeed(on) {
   const r = on ? (S.settings.bookSpeed || 1) : 1;
@@ -4686,7 +4924,7 @@ VIEWS.book = () => {
       ${bookCover(t0, 'big')}<h1>${esc(t0.album || t0.title)}</h1><div class="bk-ha">${esc(t0.artist)}</div>
       <div class="bk-by">${bookRecord(t0.album) ? `Narrated by Fof · ${bookRecord(t0.album).voice === 'british' ? 'Deep British voice' : 'Deep American voice'}` : ''}</div>
       <div class="bk-facts">${q ? `${esc(readyTxt(ch, q))} · ${esc(leftTxt(st.total))} so far${sp.started && !sp.finished ? ` · ${esc(leftTxt(st.left))} left of that` : ''}` : `${ch.length} chapter${ch.length === 1 ? '' : 's'} · ${esc(leftTxt(st.total))}${sp.started && !sp.finished ? ` · ${esc(leftTxt(st.left))} left` : ''}`}</div>
-      ${sp.started && !sp.finished ? `<div class="bk-dp"><span class="pod-bar"><i style="width:${st.pct}%"></i></span></div><div class="bk-at ellipsis">${esc(ch[sp.i].title)}</div>` : ''}
+      ${sp.started && !sp.finished ? `<div class="bk-dp"><span class="pod-bar"><i style="width:${st.pct}%"></i></span></div><div class="bk-at ellipsis">${esc(ch[sp.i].title)}${sp.t > 0 ? ` · ${fmt(sp.t)}` : ''}</div>` : ''}
       <div class="bk-acts"><button class="bk-btn light" data-action="book-play" data-book="${esc(key)}">${icon(playingHere ? 'pause' : 'play')}${label}</button><button class="bk-btn glass" data-action="book-read" data-book="${esc(key)}">${icon('read')}Read</button></div>
       <div class="bk-links">${sp.started ? `<button class="link bk-restart" data-action="book-restart" data-book="${esc(key)}">Start over</button>` : ''}${!sp.finished ? `<button class="link bk-restart" data-action="book-finish" data-book="${esc(key)}">Mark as finished</button>` : ''}</div></div></section>
     ${bookRecord(t0.album)?.about ? `<section class="section bk-about"><div class="section-head"><h2>About this book</h2></div><p>${esc(bookRecord(t0.album).about)}</p></section>` : ''}
@@ -4721,8 +4959,11 @@ VIEWS.show = () => {
   const id = S.param, eps = showEps(id), sh = PC.shows.get(id) || S.pod.subs.find(s => s.id === id);
   if (!sh) return `${back()}<div class="pod-loading">Loading…</div>`;
   const f = following(id);
+  const resume = eps?.filter(e => S.pod.prog[e.id]?.t > 0 && !S.pod.prog[e.id].done)
+    .sort((a, b) => S.pod.prog[b.id].at - S.pod.prog[a.id].at)[0];
+  if (resume) { PC.ep ||= new Map(); PC.ep.set(resume.id, resume); }
   return `${back()}<div class="pod-head"><img src="${esc(sh.art)}" alt=""><div><h1>${esc(sh.title)}</h1><div class="muted">${esc(sh.author)}</div>
-      <div class="pod-head-actions">${eps?.length ? `<button class="btn primary" data-action="pod-play" data-id="${esc(eps.find(e => !S.pod.prog[e.id]?.done)?.id || eps[0].id)}">${icon('play')}${S.pod.prog[eps[0].id] || eps.some(e => S.pod.prog[e.id]) ? 'Resume' : /^mc-.*prophets$/.test(id) ? 'Play from the Start' : 'Latest Episode'}</button>` : ''}
+      <div class="pod-head-actions">${eps?.length ? `<button class="btn primary" data-action="pod-play" data-id="${esc(resume?.id || eps.find(e => !S.pod.prog[e.id]?.done)?.id || eps[0].id)}">${icon('play')}${resume ? `Resume at ${fmt(S.pod.prog[resume.id].t)}` : /^mc-.*prophets$/.test(id) ? 'Play from the Start' : 'Latest Episode'}</button>` : ''}
       <button class="btn" data-action="pod-follow" data-id="${esc(id)}">${f ? icon('check') + 'Following' : icon('plus') + 'Follow'}</button></div></div></div>
     <section class="section"><div class="section-head"><h2>Episodes</h2></div>${!eps ? '<div class="pod-loading">Loading episodes…</div>' : eps.length ? `<div class="pod-eps">${eps.map(e => epRow(e, { art: false })).join('')}</div>` : '<p class="muted pod-none">This show’s episodes aren’t available right now.</p>'}</section>`;
 };
@@ -4752,11 +4993,12 @@ async function podPlay(id) {
   const ep = PC.ep?.get(id) || S.ext.get(id); if (!ep) return;
   if (current()?.id === id) return toggle();
   const merged = { ...(S.ext.get(id) || {}), ...ep }; saveExt(merged);
-  const list = (PC.eps.get(ep.showId) || [ep]);
-  const i = Math.max(0, list.findIndex(e => e.id === id));
+  const episodes = PC.eps.get(ep.showId) || [];
+  const index = episodes.findIndex(e => e.id === id);
+  const list = index < 0 ? [ep] : episodes.slice(index);
   // later episodes of the same show (older ones, in order) follow, so a series keeps going
-  const ids = list.slice(i).map(e => { if (!S.ext.has(e.id)) saveExt(e); return e.id; }).slice(0, 20);
-  await playList(ids, 0, { context: ep.album, ctxRoute: 'show/' + ep.showId, mode: 'podcast' });
+  const ids = list.map(e => { if (!S.ext.has(e.id)) saveExt(e); return e.id; }).slice(0, 20);
+  await playList(ids, 0, { context: ep.album, ctxRoute: 'show/' + ep.showId, mode: 'podcast', ordered: true });
 }
 async function podDownload(id) {
   const ep = S.ext.get(id) || PC.ep?.get(id); if (!ep) return;
