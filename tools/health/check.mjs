@@ -8,7 +8,9 @@ import { readFileSync, writeFileSync } from 'fs';
 
 const SITE = process.env.SITE || 'https://medfofana9-web.github.io/cadence/';
 const RAW = 'https://raw.githubusercontent.com/medfofana9-web/cadence/main/';
-const HOURS = Number(process.env.HOURS || 2);
+// GitHub often skips hourly runs, so reports reach back to the last successful check (SINCE), up to 48 h
+const lastOk = Date.parse(process.env.SINCE || '');
+const HOURS = Math.max(Number(process.env.HOURS || 2), lastOk ? Math.min(48, Math.ceil((Date.now() - lastOk) / 36e5)) : 0);
 const cfg = readFileSync('config.js', 'utf8');
 const SB = cfg.match(/supabaseUrl:\s*'([^']+)'/)[1], KEY = cfg.match(/supabaseAnonKey:\s*'([^']+)'/)[1];
 const problems = [], add = (title, body) => { if (!problems.some(p => p.title === title)) problems.push({ title: title.slice(0, 120), body }); };

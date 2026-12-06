@@ -200,7 +200,7 @@ function friendlyError(err, fallback = 'Something went wrong. Try again.') {
   return m && m.length < 90 && !/^[A-Z_]+$/.test(m) ? m : fallback;
 }
 let syncRetryT;
-function syncFailed(e) { console.warn('sync', e); clearTimeout(syncRetryT); syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 120000); if (Date.now() - syncWarned > 60000) { syncWarned = Date.now(); toast(navigator.onLine ? 'Couldn’t sync just now. Changes are saved here and will sync later.' : 'You’re offline. Changes are saved on this device.'); } }
+function syncFailed(e) { console.warn('sync', e); clearTimeout(syncRetryT); syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 120000); if (Date.now() - syncWarned > 60000) { syncWarned = Date.now(); const msg = navigator.onLine ? 'Couldn’t sync just now. Changes are saved here and will sync later.' : 'You’re offline. Changes are saved on this device.'; if (navigator.onLine) problems.report('shown', 'Fof Music showed: ' + msg, `${e?.name || ''} ${e?.code || ''} ${e?.message || e}\n${e?.stack || ''}`); toast(msg); } }
 
 /* listening state that follows you between devices */
 const DEV = (() => {

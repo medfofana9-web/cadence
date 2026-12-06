@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
 
 concurrency:
   group: health
@@ -36,7 +37,10 @@ jobs:
       - name: Check
         env:
           HOURS: ${{ github.event.inputs.hours || '2' }}
-        run: node tools/health/check.mjs
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export SINCE=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/health.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].run_started_at // empty' 2>/dev/null || true)
+          node tools/health/check.mjs
       - name: File issues
         env:
           GH_TOKEN: ${{ github.token }}
