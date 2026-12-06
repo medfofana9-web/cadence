@@ -119,11 +119,24 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     @objc func seek(_ call: CAPPluginCall) {
         let i = call.getInt("id") ?? 0, t = call.getDouble("time") ?? 0
+        guard players.indices.contains(i), t.isFinite, t >= 0 else { return call.reject("bad seek") }
+        let confirmPosition = call.getBool("confirmPosition") ?? false
         DispatchQueue.main.async {
-            self.players[i].seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.2, preferredTimescale: 600)) { _ in
-                self.notifyListeners("seeked", data: ["id": i, "t": t]); self.updateElapsed()
+            let player = self.players[i]
+            let item = player.currentItem
+            player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.2, preferredTimescale: 600)) { completed in
+                DispatchQueue.main.async {
+                    let actual = player.currentTime().seconds
+                    let valid = completed && item != nil && player.currentItem === item && actual.isFinite
+                    if confirmPosition {
+                        call.resolve(["confirmed": valid, "t": valid ? actual : 0])
+                    }
+                    guard valid else { return }
+                    self.notifyListeners("seeked", data: ["id": i, "t": actual])
+                    self.updateElapsed()
+                }
             }
-            call.resolve()
+            if !confirmPosition { call.resolve() }
         }
     }
     @objc func setVolume(_ call: CAPPluginCall) {
