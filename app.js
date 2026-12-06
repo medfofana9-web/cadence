@@ -12,6 +12,7 @@ import * as problems from './lib/report.js';
 import { YtAudio } from './lib/yt.js';
 import * as narrator from './lib/voice.js';
 import { Index, fold } from './lib/search.js';
+import { FLOW_STYLES, mergeFlowFeedback, selectFlow } from './lib/flow.js';
 import { createDetailCache, distinctRecommendations, groupReleases } from './lib/discover.js';
 import { thumbnail, artColors } from './lib/image.js';
 /** The version these files belong to (stamped when published); a phone holding older files updates itself. */
@@ -213,7 +214,8 @@ function playerSnapMine() { const r = S.remotePlayer; S.remotePlayer = null; con
 function playerSnap() {
   if (!P.queue.length || P.idx < 0) return S.remotePlayer || null;
   const lo = Math.max(0, P.idx - 200);
-  const mine = { queue: P.queue.slice(lo, lo + 500), idx: P.idx - lo, time: Math.round(spotNow()), playing: !engine.el.paused, sentAt: Date.now(), at: P.activeAt || 0, dev: DEV.id, devName: DEV.name, shuffle: P.shuffle, repeat: P.repeat, context: P.context, contextRoute: P.contextRoute, mode: P.mode, seed: P.seed };
+  const queue = P.queue.slice(lo, lo + 500);
+  const mine = { queue, idx: P.idx - lo, time: Math.round(spotNow()), playing: !engine.el.paused, sentAt: Date.now(), at: P.activeAt || 0, dev: DEV.id, devName: DEV.name, shuffle: P.shuffle, repeat: P.repeat, context: P.context, contextRoute: P.contextRoute, mode: P.mode, seed: P.seed, autoAdded: queue.filter(id => P.autoAdded.has(id)) };
   // never overwrite a newer spot from another device with an older one from here
   return (S.remotePlayer?.at || 0) > mine.at ? S.remotePlayer : mine;
 }
@@ -233,7 +235,7 @@ async function adoptPlayer(r, { live = false } = {}) {
   const same = current()?.id === curId;
   if (same && Math.abs(spotNow() - at0) < 4 && !canContinue) { P.activeAt = r.at; savePlayer(true); return; } // already here
   const queue = r.queue.filter(id => T(id)), idx = queue.indexOf(curId);
-  Object.assign(P, { queue, idx, shuffle: !!r.shuffle, repeat: r.repeat || 'off', context: r.context || '', contextRoute: r.contextRoute || '', mode: r.mode || null, seed: r.seed || null, autoAdded: new Set(), activeAt: r.at, resumeId: curId, resumeAt: at0 });
+  Object.assign(P, { queue, idx, shuffle: !!r.shuffle, repeat: r.repeat || 'off', context: r.context || '', contextRoute: r.contextRoute || '', mode: r.mode || null, seed: r.seed || null, autoAdded: new Set(r.autoAdded || []), activeAt: r.at, resumeId: curId, resumeAt: at0 });
   const ok = same ? true : await loadTrack(curId, { autoplay: play, quiet: true });
   if (ok && same) { try { engine.el.currentTime = at0; } catch {} if (play) engine.el.play()?.catch?.(() => {}); }
   else if (ok && at0 && !play) seekWhenReady(at0);
@@ -278,7 +280,7 @@ async function natAdopt(saved) {
     if (i === undefined) return false;
     const id = natTrack(i), q = (saved?.queue || []).filter(x => T(x));
     if (pos[1 - i]?.playing) NATIVE.pause({ id: 1 - i }).catch(() => {});
-    Object.assign(P, q.includes(id) ? { queue: q, idx: q.indexOf(id), shuffle: !!saved.shuffle, repeat: saved.repeat || 'off', context: saved.context || '', contextRoute: saved.contextRoute || '', mode: saved.mode || null, seed: saved.seed || null } : { queue: [id], idx: 0 });
+    Object.assign(P, q.includes(id) ? { queue: q, idx: q.indexOf(id), shuffle: !!saved.shuffle, repeat: saved.repeat || 'off', context: saved.context || '', contextRoute: saved.contextRoute || '', mode: saved.mode || null, seed: saved.seed || null, autoAdded: new Set(saved.autoAdded || []) } : { queue: [id], idx: 0 });
     P.played = (saved?.played || []).filter(x => S.tracks.has(x)); P.resumeId = id; P.resumeAt = pos[i].t || 0;
     engine.i = i; natFollow(engine.els[i], i, pos[i], id);
     const t = T(id); paintNow(t); startListen(id); updateMediaSession(t); savePlayer();
@@ -353,7 +355,7 @@ function queueStatePush(now) {
   P.pushedAt = Date.now();
   pushT = setTimeout(() => {
     const { volume, ...settings } = S.settings;
-    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], hadith: S.hadithSpot || null, hadithSaved: S.hadithSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
+    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, flowFeedback: S.flowFeedback, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], hadith: S.hadithSpot || null, hadithSaved: S.hadithSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
   }, now ? 0 : 4000);
 }
 
@@ -363,6 +365,7 @@ function queueStatePush(now) {
 async function boot() {
   persist();
   S.settings = { ...DEFAULTS, ...(await kv.get('settings', {})) };
+  S.flowFeedback = (await kv.get('flowFeedback', {})) || {};
   if (!S.settings.fofRed) { S.settings.fofRed = true; if (S.settings.accent === 'coral') S.settings.accent = 'fof'; kv.set('settings', S.settings); } // one-time move to the FOF red
   applySettings();
   matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applySettings);
@@ -394,7 +397,7 @@ async function boot() {
   if (!adopted && saved?.queue?.length) {
     P.queue = saved.queue.filter(id => T(id));
     P.idx = Math.min(Math.max(saved.idx, 0), P.queue.length - 1);
-    Object.assign(P, { shuffle: !!saved.shuffle, repeat: saved.repeat || 'off', context: saved.context || '', contextRoute: saved.contextRoute || '', mode: saved.mode || null, seed: saved.seed || null, activeAt: saved.at || 0 });
+    Object.assign(P, { shuffle: !!saved.shuffle, repeat: saved.repeat || 'off', context: saved.context || '', contextRoute: saved.contextRoute || '', mode: saved.mode || null, seed: saved.seed || null, autoAdded: new Set(saved.autoAdded || []), activeAt: saved.at || 0 });
     P.played = (saved.played || []).filter(id => S.tracks.has(id));
     // remember the spot even if the song can't load yet (on the phone, songs wait for sign-in to finish)
     if (P.idx >= 0 && P.queue.length) { P.resumeId = P.queue[P.idx]; P.resumeAt = saved.time || 0; const ok = await loadTrack(P.queue[P.idx], { autoplay: false, quiet: true }); if (ok && saved.time) seekWhenReady(saved.time); }
@@ -604,6 +607,10 @@ async function pullLibrary() {
   finally { checkPulls--; }
 }
 function mergeState(d) {
+  if (d.flowFeedback) {
+    S.flowFeedback = mergeFlowFeedback(S.flowFeedback, d.flowFeedback);
+    kv.set('flowFeedback', S.flowFeedback);
+  }
   const seen = new Set(S.log.map(e => e.id + e.at));
   S.log = [...S.log, ...(d.log || []).filter(e => !seen.has(e.id + e.at))].sort((a, b) => a.at - b.at).slice(-5000);
   S.history = [...new Set([...S.history, ...(d.history || [])])].slice(0, 200);
@@ -1062,31 +1069,18 @@ function relatedArtists(names) {
   return out;
 }
 /** Fof Flow: endless listening weighted by what you like and play. */
-function flowPicks(n = 15) {
+function flowPicks(n = 15, style = P.mode === 'flow' ? P.seed : 'mix') {
   const counts = playCounts(e => Date.now() - e.at < 90 * DAY);
-  const recent = new Set([...P.played.slice(-60), ...P.queue.slice(Math.max(0, P.idx - 30), P.idx + 1)]);
-  const pool = musicOnly().filter(t => !recent.has(t.id)).map(t => [Math.random() * (1 + (t.liked ? 3 : 0) + Math.min(counts.get(t.id) || 0, 8) * .5 + (t.plays ? .5 : 1)) - skipPenalty(t) * .6, t]);
-  pool.sort((a, b) => b[0] - a[0]);
-  // smart order: each song leads into one with a similar feel (genre, loudness, era) so the mix flows
-  const cand = pool.slice(0, n * 3).map(x => x[1]);
-  const fit = (a, b) => {
-    if (!a) return 0;
-    let v = 0;
-    if (a.genre && b.genre) v += a.genre === b.genre ? 2.2 : -.8;
-    if ((a.category || 'Music') !== (b.category || 'Music')) v -= 4;
-    if (mainArtist(a.artist) === mainArtist(b.artist)) v -= 6;
-    if (scene(a) !== scene(b)) v -= 1.5; // don't jump from Highlife straight into drill
-    if (isFinite(a.gain) && isFinite(b.gain)) v -= Math.min(Math.abs(a.gain - b.gain), 9) / 3;
-    if (a.year && b.year) v -= Math.min(Math.abs(a.year - b.year), 30) / 12;
-    return v;
-  };
-  const out = []; let prev = current();
-  while (out.length < n && cand.length) {
-    let bi = 0, bv = -Infinity;
-    cand.forEach((t, i) => { const v = fit(prev, t) + Math.random() * 1.2 - i * .02; if (v > bv) { bv = v; bi = i; } });
-    const [t] = cand.splice(bi, 1); out.push(t.id); prev = t;
-  }
-  return out;
+  const recent = [...P.played.slice(-60), ...P.queue.slice(Math.max(0, P.idx - 30), P.idx + 1)].map(T).filter(Boolean);
+  const playing = current();
+  return selectFlow(musicOnly().filter(t => isOff(t) || S.deskPaths?.[t.id] || (navigator.onLine && S.user && t.cloud)), {
+    limit: n, style, feedback: S.flowFeedback, recent,
+    exclude: [...(playing ? [playing] : []), ...(P.mode === 'flow' ? P.queue.slice(P.idx + 1).map(T).filter(Boolean) : [])],
+    previous: playing, artistOf: t => mainArtist(t.artist),
+    score: t => (t.liked ? 2 : 0) + Math.min(counts.get(t.id) || 0, 8) * .35 + (t.plays ? .5 : 1) - skipPenalty(t) * .6,
+    fit: (a, b) => !a ? 0 : (a.genre && a.genre === b.genre ? 1.2 : 0) - (scene(a) !== scene(b) ? .75 : 0)
+      - (a.gain != null && b.gain != null ? Math.min(Math.abs(a.gain - b.gain), 9) / 6 : 0),
+  });
 }
 
 /* =====================================================================
@@ -1216,11 +1210,11 @@ function homeHead(f) {
   const nm = firstName(), day = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   return `<div class="page-head home-head"><div><div class="home-date">${esc(day)}</div><h1>${greeting()}${nm ? ', ' + esc(nm) : ''}</h1></div>
     <div class="home-acts"><a class="btn drive-btn" href="#/drive" aria-label="Drive mode"><svg><use href="#i-car"/></svg><span>Drive</span></a></div></div>
-  <div class="chips home-chips" role="tablist"><button class="chip flow-chip" data-action="flow" aria-label="Start FOF Flow">${icon('play')}Flow</button>${HOME_F.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" role="tab" aria-selected="${f === k}" data-action="home-f" data-id="${k}">${l}</button>`).join('')}</div>`;
+  <div class="chips home-chips" role="tablist"><button class="chip flow-chip" data-action="flow-options" aria-label="Choose a FOF Flow mix">${icon('play')}Flow</button>${HOME_F.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" role="tab" aria-selected="${f === k}" data-action="home-f" data-id="${k}">${l}</button>`).join('')}</div>`;
 }
 function flowCard(seed) {
   const h = new Date().getHours(), when = h < 5 ? 'late night' : h < 12 ? 'this morning' : h < 17 ? 'this afternoon' : 'tonight';
-  return `<button class="flow-card" data-action="flow" style="${seed ? richAmbient(seed.colors) : ''}"><span class="fc-orb"><svg><use href="#i-flow"/></svg></span>
+  return `<button class="flow-card" data-action="flow-options" style="${seed ? richAmbient(seed.colors) : ''}"><span class="fc-orb"><svg><use href="#i-flow"/></svg></span>
     <span class="fc-txt"><span class="fc-eb">FOF Flow</span><b>Music that keeps going</b><em>Picked from what you love playing ${when}</em></span><span class="fc-play"><svg><use href="#i-play"/></svg></span></button>`;
 }
 /** Everything you were in the middle of — books, chapters still being narrated, podcasts and lectures, and the Quran — newest first. */
@@ -2493,11 +2487,15 @@ async function srcFor(t) {
 const gainFor = t => S.settings.leveling ? t.gain : undefined;
 function current() { return T(P.queue[P.idx]); }
 
+let trackLoad = 0;
 async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
+  stopStreamRecovery();
+  const generation = ++trackLoad;
   const t = T(id); if (!t) return false;
   stopTrackPreview();
   flushListen();
   const src = await srcFor(t);
+  if (generation !== trackLoad || current()?.id !== id) return false;
   if (!src) {
     if (!quiet) toast(!t.local && t.cloud && !S.user ? 'Sign in to play songs from your cloud library' : !navigator.onLine && t.cloud ? 'You’re offline and this song isn’t saved on this device' : t.cloud && cloud.lastFileError ? `Couldn’t reach your music (${cloud.lastFileError}). Try again in a moment.` : (isBook(t) ? 'This chapter isn’t on this device yet. It’ll be ready once it syncs.' : 'This song isn’t available on this device'));
     return false;
@@ -2509,6 +2507,7 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   paintNow(t);
   try { const pr = engine.load(src, { gainDb: gainFor(t), autoplay }); if (NATIVE && !engine.ytOn) natMark(engine.i, t.id); await pr; }
   catch (e) { if (e.name === 'NotAllowedError') { updatePlayIcons(); } else if (e.name !== 'AbortError') console.warn(e); }
+  if (generation !== trackLoad || current()?.id !== id) return false;
   if (autoplay) P.played.push(t.id);
   startListen(t.id);
   updateMediaSession(t);
@@ -2528,8 +2527,10 @@ async function playList(ids, start = 0, { shuffle = false, context = '', ctxRout
   Object.assign(P, { queue: ids, idx: start, autoAdded: new Set(), context, contextRoute: ctxRoute, mode, seed });
   if (ctxRoute) recordCtx(ctxRoute, context);
   updateModes();
-  const ok = await loadTrack(P.queue[P.idx]);
-  if (!ok) { const k = P.queue.findIndex((id, i) => i > start && (T(id)?.local || (S.user && T(id)?.cloud))); if (k > 0) { P.idx = k; loadTrack(P.queue[k]); } }
+  const pending = loadTrack(P.queue[P.idx]);
+  const generation = trackLoad;
+  const ok = await pending;
+  if (!ok && generation === trackLoad) { const k = P.queue.findIndex((id, i) => i > start && (T(id)?.local || (S.user && T(id)?.cloud))); if (k > 0) { P.idx = k; loadTrack(P.queue[k]); } }
 }
 function recordCtx(route, title) {
   if (!title) return;
@@ -2540,13 +2541,13 @@ function recordCtx(route, title) {
 function peekNext() {
   if (!P.queue.length) return null;
   if (P.idx + 1 < P.queue.length) return { id: P.queue[P.idx + 1], idx: P.idx + 1 };
-  if (P.repeat === 'all') return { id: P.queue[0], idx: 0 };
+  if (P.repeat === 'all' && P.mode !== 'flow') return { id: P.queue[0], idx: 0 };
   if (current()?.ext || (current() && !isSong(current()))) return null; // a podcast, lecture, recitation or book ends where it ends; only music autoplays
   let more = [];
   if (P.mode === 'flow') more = flowPicks(15);
   else if (P.mode === 'radio') more = similar([T(P.seed), current()].filter(Boolean), 15);
   else if (S.settings.autoplay) more = similar([...P.queue.slice(Math.max(0, P.idx - 4), P.idx + 1)].map(id => T(id)), 12);
-  more = more.filter(id => T(id)?.local || (S.user && T(id)?.cloud));
+  more = more.filter(id => { const t = T(id); return t && (isOff(t) || S.deskPaths?.[id] || (navigator.onLine && S.user && t.cloud)); });
   if (!more.length) return null;
   more.forEach(id => P.autoAdded.add(id)); P.queue.push(...more); savePlayer();
   if (P.panel === 'queue' && $('#now').classList.contains('open')) renderQueue();
@@ -2559,9 +2560,16 @@ async function next(auto = false) {
   const n = peekNext();
   if (!n) { if (auto) { engine.el.pause(); engine.el.currentTime = 0; toast('That’s the end of the queue'); } return; }
   if (!auto) { saveCurrentListeningSpot(); try { noteSkip(); } catch (e) { console.warn('skip', e); } }
+  if (P.preloadFor === n.id && engine.hasSpare(n.id)) return advanceTo(n.id, 0);
+  const previousIndex = P.idx;
   P.idx = n.idx;
-  const ok = await loadTrack(n.id);
-  if (!ok && auto) next(true);
+  const pending = loadTrack(n.id);
+  const generation = trackLoad;
+  const ok = await pending;
+  if (ok || generation !== trackLoad || P.idx !== n.idx) return;
+  if (auto && navigator.onLine && n.idx > previousIndex && n.idx + 1 < P.queue.length) return next(true);
+  P.idx = previousIndex;
+  savePlayer(true);
 }
 function prev() {
   if (engine.el.currentTime > 3 || P.idx <= 0) { engine.el.currentTime = 0; return; }
@@ -2571,15 +2579,33 @@ function prev() {
 /** Play again from exactly where you paused, even if the phone or browser let go of the song meanwhile. */
 function resumePlay() {
   const t = current(), el = engine.el;
+  if (streamRecovery?.id === t?.id && streamRecovery) {
+    streamRecovery.autoplay = true;
+    if (!navigator.onLine) return toast('Playback will resume when you reconnect.');
+    if (streamRecovery.attempt >= RETRY_DELAYS.length) streamRecovery.attempt = 0;
+    return retryStream(streamRecovery);
+  }
   if (t && el.paused) { const p = S.pod.prog[t.id]; const at = (isBook(t) || t.kind === 'episode' || t.category === 'Talks & Lectures') && p && !p.done ? p.t : spotNow(); if (at > 1 && !(el.duration && at >= el.duration - 1)) { P.resumeId = t.id; P.resumeAt = at; if (Math.abs((el.currentTime || 0) - at) > 2) { try { el.currentTime = at; } catch {} } } }
   return el.play()?.catch?.(() => {});
 }
+function pausePlayback() {
+  if (streamRecovery) streamRecovery.autoplay = false;
+  clearTimeout(stallTimer);
+  $('#player').classList.remove('buffering');
+  engine.el.pause();
+}
 function toggle() {
+  if (streamRecovery?.id === current()?.id && streamRecovery) {
+    if (streamRecovery.autoplay && streamRecovery.attempt < RETRY_DELAYS.length) return pausePlayback();
+    return resumePlay();
+  }
   if (!current()) { const ids = visible().sort(byAdded).map(t => t.id); if (ids.length) playList(ids, 0, { context: 'Your library' }); return; }
   if (!engine.el.src) return loadTrack(current().id);
-  engine.el.paused ? resumePlay() : engine.el.pause();
+  return engine.el.paused ? resumePlay() : pausePlayback();
 }
 async function advanceTo(id, seconds) {
+  stopStreamRecovery();
+  trackLoad++;
   const n = peekNext();
   if (!n || n.id !== id) return next(true);
   flushListen();
@@ -2588,6 +2614,7 @@ async function advanceTo(id, seconds) {
 }
 engine.addEventListener('switched', () => {
   const t = current(); if (!t) return;
+  P.progressTrack = t.id;
   P.counted = false; P.lyrics = null; P.lyricLine = -1; P.follow = true; P.preloadFor = null; P.fadeStarted = false;
   P.played.push(t.id); startListen(t.id);
   paintNow(t); updateMediaSession(t); updatePlayIcons(); savePlayer();
@@ -2613,7 +2640,7 @@ let saveT;
 function spotNow() { const c = engine.el.currentTime || 0; return c > 0.5 ? c : (P.resumeId && P.resumeId === current()?.id ? P.resumeAt || 0 : c); }
 function savePlayer(now) {
   clearTimeout(saveT);
-  const w = () => kv.set('player', { queue: P.queue, idx: P.idx, shuffle: P.shuffle, repeat: P.repeat, context: P.context, contextRoute: P.contextRoute, mode: P.mode, seed: P.seed, played: P.played.slice(-100), time: spotNow(), at: P.activeAt || 0 });
+  const w = () => kv.set('player', { queue: P.queue, idx: P.idx, shuffle: P.shuffle, repeat: P.repeat, context: P.context, contextRoute: P.contextRoute, mode: P.mode, seed: P.seed, autoAdded: [...P.autoAdded], played: P.played.slice(-100), time: spotNow(), at: P.activeAt || 0 });
   try { const t = current(); if (t) localStorage.setItem('fof-spot', JSON.stringify({ id: t.id, time: spotNow() })); } catch {}
   if (now) return w();
   saveT = setTimeout(w, 500);
@@ -2640,7 +2667,7 @@ function paintNow(t) {
     $('#ic-lyrics').setAttribute('aria-label', label);
   }
   $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
-  $('#now-from').textContent = P.mode === 'flow' ? 'Fof Flow' : P.context ? 'Playing from ' + P.context : '';
+  $('#now-from').textContent = P.mode === 'flow' ? 'FOF Flow · ' + (FLOW_STYLES[P.seed] || FLOW_STYLES.mix) : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
   document.title = `${t.title} · ${t.artist}`;
   if (S.route === 'home' && S.heroId && S.heroId !== t.id) setTimeout(() => { if (S.route === 'home' && S.heroId !== current()?.id) render(); }, 0); // Home's big card follows the song that's actually playing
@@ -2705,23 +2732,93 @@ function updateModes() {
 }
 let seeking = false;
 let lastSpotSave = 0;
-let prefetching = false;
+let prefetching, lastPrefetchId, lastPrefetchAt = 0;
 async function prefetchNext() {
-  const n = peekNext(); if (!n || prefetching || P.prefetchId === n.id) return;
-  const t = T(n.id); if (!t || t.local || !t.cloud || !S.user) return;
-  prefetching = true; const id = t.id;
+  const n = peekNext();
+  const t = n && T(n.id);
+  if (!t || isOff(t) || !t.cloud || !S.user || prefetching || navigator.connection?.saveData) return;
+  if (lastPrefetchId === t.id && Date.now() - lastPrefetchAt < 20000) return;
+  lastPrefetchId = t.id;
+  lastPrefetchAt = Date.now();
+  prefetching = t.id;
   try {
-    const u = await cloud.fileUrl('audio/' + id, t.store === 'r2' || cloud.r2On());
-    const r = u && await fetch(u);
-    if (r?.ok) {
-      const raw = await r.blob();
-      const type = /^audio\//.test(raw.type) ? raw.type : 'audio/mpeg';
-      const old = P.objUrls.get(P.prefetchId); if (P.prefetchId && old?.startsWith('blob:') && P.prefetchId !== current()?.id) { URL.revokeObjectURL(old); P.objUrls.delete(P.prefetchId); }
-      P.objUrls.set(id, URL.createObjectURL(new Blob([raw], { type }))); P.prefetchId = id;
-    }
-  } catch (e) { console.warn('prefetch', e); }
-  prefetching = false;
+    // Keep the next signed URL ready. On single-player Safari, also cache one small song as a fallback.
+    const url = await cloud.fileUrl('audio/' + t.id, t.store === 'r2' || cloud.r2On());
+    if (engine.dual || !url || !t.size || t.size > 12 * 1024 * 1024 || P.prefetchId === t.id) return;
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) return;
+      const blob = await response.blob();
+      if (P.queue[P.idx + 1] !== t.id || !blob.size || blob.size > 12 * 1024 * 1024) return;
+      const old = P.objUrls.get(P.prefetchId);
+      if (old?.startsWith('blob:') && P.prefetchId !== current()?.id) { URL.revokeObjectURL(old); P.objUrls.delete(P.prefetchId); }
+      P.objUrls.set(t.id, URL.createObjectURL(/^audio\//.test(blob.type) ? blob : new Blob([blob], { type: t.type || 'audio/mpeg' })));
+      P.prefetchId = t.id;
+    } finally { clearTimeout(deadline); }
+  } catch (e) { if (e.name !== 'AbortError') console.warn('prefetch', e); }
+  finally { prefetching = null; }
 }
+
+const RETRY_DELAYS = [900, 2400, 5000];
+let streamRecovery, stallTimer;
+function stopStreamRecovery() {
+  clearTimeout(stallTimer);
+  clearTimeout(streamRecovery?.timer);
+  streamRecovery = null;
+  $('#player').classList.remove('buffering');
+}
+function scheduleStreamRetry(retry) {
+  clearTimeout(retry.timer);
+  if (navigator.onLine && retry.attempt < RETRY_DELAYS.length) retry.timer = setTimeout(() => retryStream(retry), RETRY_DELAYS[retry.attempt]);
+}
+async function retryStream(retry) {
+  if (streamRecovery !== retry || retry.running || !navigator.onLine || current()?.id !== retry.id) return;
+  const t = current(), el = engine.el;
+  retry.running = true;
+  retry.attempt++;
+  try {
+    const src = !t.ext && t.cloud && S.user
+      ? await within(cloud.fileUrl('audio/' + t.id, t.store === 'r2' || cloud.r2On(), { refresh: true }), 7000, null)
+      : retry.src;
+    if (streamRecovery !== retry || current()?.id !== retry.id) return;
+    if (!src) throw new Error('No stream available');
+    P.resumeId = t.id;
+    P.resumeAt = retry.time;
+    const load = engine.load(src, { gainDb: gainFor(t), start: retry.time, autoplay: retry.autoplay });
+    if (NATIVE) natMark(engine.i, t.id);
+    await load;
+    if (!retry.autoplay && streamRecovery === retry) stopStreamRecovery();
+  } catch (e) {
+    if (streamRecovery === retry && el === engine.el && e.name === 'NotAllowedError') { stopStreamRecovery(); updatePlayIcons(); return; }
+  } finally {
+    retry.running = false;
+    if (streamRecovery === retry) {
+      if (retry.attempt >= RETRY_DELAYS.length) {
+        el.pause();
+        paintTime();
+        toast('Connection interrupted. Tap Play to resume.', ['Retry', () => { retry.attempt = 0; retry.autoplay = true; retryStream(retry); }]);
+      } else scheduleStreamRetry(retry);
+    }
+  }
+}
+function recoverStream(el) {
+  const t = current(), src = el.getAttribute('src');
+  if (!t || !/^https?:/i.test(src || '')) return false;
+  const time = Math.max(0, el.currentTime || spotNow() || 0);
+  if (streamRecovery?.id !== t.id) {
+    streamRecovery = { id: t.id, time, src, attempt: 0, autoplay: !el.paused || P.isPlaying };
+    toast(navigator.onLine ? 'Reconnecting to your audio…' : 'Offline. Playback will resume when you reconnect.');
+  }
+  P.resumeAt = streamRecovery.time;
+  P.resumeId = t.id;
+  savePlayer(true);
+  if (!streamRecovery.running) scheduleStreamRetry(streamRecovery);
+  return true;
+}
+window.addEventListener('online', () => { if (streamRecovery && streamRecovery.attempt < RETRY_DELAYS.length) retryStream(streamRecovery); });
+
 /** Every progress bar and time label shows where the song really is — including a paused spot that hasn't been reloaded yet. */
 function paintTime() {
   const el = engine.el, t = current(), c = spotNow(), d = el.duration || t?.duration || 0, f = d ? Math.min(1, c / d) : 0;
@@ -2745,13 +2842,13 @@ function onTime() {
   if (P.lyrics?.lines && P.panel === 'lyrics' && $('#now').classList.contains('open')) syncLyrics(c);
   if (P.sleepAt) { if (Date.now() >= P.sleepAt) { el.pause(); clearSleep(); toast('Sleep timer ended'); } else $('#sleep-btn span').textContent = fmt((P.sleepAt - Date.now()) / 1000); }
   // iPhone plays one song at a time: download the next one in the background so skipping starts instantly
-  if (!engine.dual && c > 4 && !el.paused && navigator.onLine) prefetchNext();
+  if (c > 2 && !el.paused && navigator.onLine) prefetchNext();
   // gapless / crossfade: buffer the next song near the end, then switch
   const remain = d - c;
   const cf = engine.dual && !current()?.ext && !isBook(current()) ? (S.settings.crossfade || (P.mode === 'flow' && S.settings.flowBlend !== false ? 6 : 0)) : 0;
-  if (engine.dual && (S.settings.gapless || cf) && !isBook(current()) && d && remain < Math.max(cf + 10, 15) && P.repeat !== 'one' && !P.sleepEnd && !el.paused) {
+  if (engine.dual && (NATIVE || S.settings.gapless || cf) && !isBook(current()) && d && remain < Math.max(cf + 10, 15) && P.repeat !== 'one' && !P.sleepEnd && !el.paused) {
     const n = peekNext();
-    if (n && P.preloadFor !== n.id) {
+    if ((NATIVE || S.settings.gapless || cf) && n && P.preloadFor !== n.id) {
       P.preloadFor = n.id; const nt = T(n.id);
       srcFor(nt).then(src => { if (src && P.preloadFor === n.id) { engine.preload(n.id, src, gainFor(nt)); if (NATIVE && engine.spareKey === n.id) natMark(1 - engine.i, n.id); } });
     }
@@ -2771,8 +2868,16 @@ for (const el of engine.all) {
   el.addEventListener('playing', mine(() => { if (P.resumeAt && current()?.id === P.resumeId) { const at = P.resumeAt; P.resumeAt = 0; P.resumeId = null; if (Math.abs(el.currentTime - at) > .2 && (!el.duration || at < el.duration)) el.currentTime = at; } }));
   el.addEventListener('seeked', mine(() => saveCurrentListeningSpot(true)));
   el.addEventListener('pause', mine(() => { P.tick = 0; if (P.isPlaying) { P.isPlaying = false; P.activeAt = Date.now(); queueStatePush(); } updatePlayIcons(); savePlayer(); }));
-  el.addEventListener('waiting', mine(() => $('#player').classList.add('buffering')));
-  el.addEventListener('playing', mine(() => $('#player').classList.remove('buffering')));
+  el.addEventListener('waiting', mine(() => {
+    $('#player').classList.add('buffering');
+    clearTimeout(stallTimer);
+    const id = current()?.id, at = el.currentTime;
+    stallTimer = setTimeout(() => { if (el === engine.el && current()?.id === id && !el.paused && Math.abs(el.currentTime - at) < .25) recoverStream(el); }, 8000);
+  }));
+  el.addEventListener('playing', mine(() => { if (streamRecovery?.attempt && Math.abs(el.currentTime - streamRecovery.time) > 1) return; stopStreamRecovery(); }));
+  el.addEventListener('timeupdate', mine(() => {
+    if (streamRecovery?.attempt && Math.abs(el.currentTime - streamRecovery.time) < 1 && !el.paused && el.readyState >= 2) stopStreamRecovery();
+  }));
   el.addEventListener('ended', mine(() => {
     if (P.mem && current()?.kind === 'ayah') { memStep(); return; }
     { const t = current(); if (t?.kind === 'episode' || isBook(t) || t?.category === 'Talks & Lectures') saveListeningProgress(t, el.duration, el.duration, true); }
@@ -2785,25 +2890,31 @@ for (const el of engine.all) {
     const src = el.getAttribute('src'); if (!src) return;
     if (el.error?.noApi) { updatePlayIcons(); toast(navigator.onLine ? 'YouTube isn’t reachable right now. Try again in a moment.' : 'You’re offline. These recitations need the internet.'); return; }
     const t = current(); const code = el.error?.code;
+    const generation = trackLoad;
+    if (P.progressTrack && t?.id !== P.progressTrack && !engine.ytOn) return;
+    const interrupted = streamRecovery?.id === t?.id || !navigator.onLine || code === 2 || /network|connection|timed? out|offline|internet|expired|403|-100[159]/i.test(el.error?.message || '');
+    if (interrupted && recoverStream(el)) return;
     // the iPhone's player can refuse a streamed song it would happily play once downloaded (missing file type,
     // range quirks): download it once and play that copy instead of skipping
-    if (t && /^https?:/.test(src) && !(P.streamRetry ||= new Set()).has(t.id)) {
-      P.streamRetry.add(t.id);
+    if (t && !t.ext && (t.size || (t.duration || 240) * 32000) <= 12 * 1024 * 1024 && /^https?:/.test(src) && P.streamRetry !== generation) {
+      P.streamRetry = generation;
       try {
-        const r = await fetch(src);
-        if (r.ok) {
-          const raw = await r.blob();
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        const raw = await fetch(src, { signal: controller.signal }).then(r => r.ok ? r.blob() : null).finally(() => clearTimeout(timeout));
+        if (raw && raw.size <= 12 * 1024 * 1024 && generation === trackLoad && current()?.id === t.id) {
           const ext = (t.file || '').split('.').pop().toLowerCase();
           const type = /^audio\//.test(raw.type) ? raw.type : ({ mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg' }[ext] || 'audio/mpeg');
           const url = URL.createObjectURL(new Blob([raw], { type }));
           const old = P.objUrls.get(t.id); if (old?.startsWith('blob:')) URL.revokeObjectURL(old);
           P.objUrls.set(t.id, url);
           if (current()?.id === t.id) { const at = el.currentTime || spotNow() || 0; if (at > 1) { P.resumeId = t.id; P.resumeAt = at; } await engine.load(url, { gainDb: gainFor(t), autoplay: true }).catch(() => {}); return; }
-        } else console.warn('stream', r.status, src.split('?')[0]);
+        }
       } catch (e) { console.warn('stream', e); }
     }
+    if (generation !== trackLoad || current()?.id !== t?.id) return;
     toast(code === 4 ? `“${t?.title || 'This song'}” is in a format this browser can’t play` : code === 2 ? 'Network problem. Skipping ahead.' : `“${t?.title || 'This song'}” couldn’t be played. Skipping.`);
-    setTimeout(() => next(true), 800);
+    setTimeout(() => { if (generation === trackLoad && current()?.id === t?.id) next(true); }, 800);
   }));
 }
 function bindSeek(sel) {
@@ -2899,10 +3010,11 @@ function bindSeek(sel) {
 bindSeek('#p-seek'); bindSeek('#now-seek');
 $('#p-vol').addEventListener('input', e => { const v = e.target.value / 100; engine.setVolume(v); paintRange(e.target); S.settings.volume = v; clearTimeout(e.target._t); e.target._t = setTimeout(() => kv.set('settings', S.settings), 300); $('#vol-icon use').setAttribute('href', v === 0 ? '#i-mute' : '#i-vol'); });
 
-let npArtKey = '', npArtData = '';
+let npArtKey = '', npArtData = '', npUpdate = 0;
 async function nativeNowPlaying(t) {
   if (!NATIVE || !t || engine.ytOn) return;
-  const art = artOf(t, 'full'), info = { id: engine.i, title: t.title, artist: t.artist, album: t.album || t.category || '', duration: engine.el.duration || t.duration || 0, book: isBook(t) };
+  const request = ++npUpdate;
+  const art = artOf(t, 'full'), info = { id: engine.i, title: t.title, artist: t.artist, album: t.album || t.category || '', duration: engine.el.duration || t.duration || 0, book: ['book', 'talk'].includes(playCtx(t)) };
   if (art && art !== PLACEHOLDER) {
     if (/^https?:/.test(art)) info.art = art;
     else {
@@ -2910,6 +3022,7 @@ async function nativeNowPlaying(t) {
       if (npArtKey === t.id && npArtData) { info.artKey = t.id; info.artData = npArtData; }
     }
   }
+  if (request !== npUpdate || current()?.id !== t.id) return;
   NATIVE.nowPlaying(info).catch(() => {});
   NATIVE.widget({ title: t.title, artist: t.artist, playing: !engine.el.paused, artData: info.artData }).catch(() => {});
 }
@@ -2917,7 +3030,7 @@ if (NATIVE) {
   NATIVE.addListener('remote', e => {
     const a = e.action, el = engine.el;
     if (a === 'play' || a === 'resume') resumePlay();
-    else if (a === 'pause') el.pause();
+    else if (a === 'pause') pausePlayback();
     else if (a === 'interrupted') el.interrupted?.();
     else if (a === 'toggle') toggle();
     else if (a === 'next') next();
@@ -3265,6 +3378,7 @@ function trackMenu(e, id, { player = false } = {}) {
     ['Add to queue', () => { addQueue([id]); toast('Added to queue'); }],
     ['Add to playlist…', () => addToPlaylistSheet([id])],
     ['Song radio', () => radio(id)],
+    ...(isSong(t) ? flowFeedbackMenu(t) : []),
     null,
     ['Go to artist', () => go('artist/' + mainArtist(t.artist))],
     ...(t.album ? [['Go to album', () => go('album/' + t.album + '\u0001' + albumArtist(t))]] : []),
@@ -3278,7 +3392,40 @@ function trackMenu(e, id, { player = false } = {}) {
 function insertNext(ids) { if (!current()) return playList(ids); P.queue.splice(P.idx + 1, 0, ...ids); ids.forEach(id => P.autoAdded.delete(id)); savePlayer(); P.preloadFor = null; if (P.panel === 'queue') renderQueue(); }
 function addQueue(ids) { if (!current()) return playList(ids); const fa = P.queue.findIndex((id, i) => i > P.idx && P.autoAdded.has(id)); P.queue.splice(fa < 0 ? P.queue.length : fa, 0, ...ids); P.preloadFor = null; savePlayer(); if (P.panel === 'queue') renderQueue(); }
 function radio(id) { const t = T(id); if (!t) return; P.shuffle = false; playList([id, ...similar(t, 20)], 0, { context: `${t.title} Radio`, mode: 'radio', seed: id }); toast(`${t.title} Radio · from your library`); }
-function flow() { const ids = flowPicks(20); if (!ids.length) return toast('Add some music first'); P.shuffle = false; playList(ids, 0, { context: 'Fof Flow', mode: 'flow' }); toast('Fof Flow · endless music from your library'); }
+function flowOptions() {
+  sheet(`<h2>FOF Flow</h2><div class="settings-group">${Object.entries(FLOW_STYLES).map(([key, label]) =>
+    `<button class="set-row" data-action="flow-start" data-id="${key}"><span class="lbl"><b>${label}</b></span>${icon('play')}</button>`).join('')}</div>`);
+}
+function flow(style = S.settings.flowStyle || 'mix') {
+  if (!Object.hasOwn(FLOW_STYLES, style)) style = 'mix';
+  const ids = flowPicks(18, style);
+  if (!ids.length) return toast(style === 'mix' ? 'No songs are available for Flow right now' : 'No available songs match ' + FLOW_STYLES[style], style === 'mix' ? null : ['Mix it up', () => flow('mix')]);
+  S.settings.flowStyle = style;
+  S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); saveSettings();
+  P.shuffle = false;
+  playList(ids, 0, { context: 'FOF Flow · ' + FLOW_STYLES[style], mode: 'flow', seed: style });
+  P.autoAdded = new Set(ids.slice(1));
+}
+function flowFeedbackMenu(t) {
+  const selected = S.flowFeedback[t.id]?.value;
+  const choices = [['more', 'More like this'], ['less', 'Less like this'], ['block', 'Don’t play this in Flow']];
+  if (selected && selected !== 'clear') choices.push(['clear', 'Clear Flow preference']);
+  return choices.map(([value, label]) => [selected === value ? label + ' ✓' : label, () => setFlowFeedback(t, value)]);
+}
+async function setFlowFeedback(t, value) {
+  S.flowFeedback[t.id] = { value, at: Date.now() };
+  if (P.mode === 'flow') {
+    P.queue = P.queue.filter((id, i) => i <= P.idx || (!P.autoAdded.has(id) && (id !== t.id || value !== 'block')));
+    P.autoAdded.clear();
+    P.preloadFor = null;
+    peekNext();
+    savePlayer();
+    if (P.panel === 'queue') renderQueue();
+  }
+  await kv.set('flowFeedback', S.flowFeedback);
+  queueStatePush();
+  toast({ more: 'Flow will play more like this', less: 'Flow will play less like this', block: 'Removed from future Flow mixes', clear: 'Flow preference cleared' }[value]);
+}
 
 async function like(id) {
   const t = T(id); if (!t) return;
@@ -3794,6 +3941,8 @@ document.addEventListener('click', async e => {
       case 'sleep': return sleepMenu(e);
       case 'radio': return radio(id);
       case 'flow': return flow();
+      case 'flow-options': return flowOptions();
+      case 'flow-start': closeSheet(); return flow(id);
       case 'home-f': S.homeF = id; return render();
       case 'q-resume': return qResume();
       case 'radio-artist': { const ts = groups('creditedArtist').get(a.dataset.name) || []; if (!ts.length) return; P.shuffle = false; const seed = ts[Math.floor(Math.random() * ts.length)]; playList([...shuffleArr(ts.map(t => t.id)).slice(0, 6), ...similar(ts, 20, new Set(ts.map(t => t.id)))], 0, { context: `${a.dataset.name} Radio`, mode: 'radio', seed: seed.id }); return toast(`${a.dataset.name} Radio · from your library`); }
