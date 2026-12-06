@@ -12,6 +12,7 @@ import * as problems from './lib/report.js';
 import { YtAudio } from './lib/yt.js';
 import * as narrator from './lib/voice.js';
 import { Index, fold } from './lib/search.js';
+import { createDetailCache, distinctRecommendations, groupReleases } from './lib/discover.js';
 import { thumbnail, artColors } from './lib/image.js';
 /** The version these files belong to (stamped when published); a phone holding older files updates itself. */
 const BUILD = 'dev';
@@ -739,10 +740,11 @@ function route(ev) {
   const i = h.indexOf('/');
   S.route = i < 0 ? h : h.slice(0, i);
   S.param = i < 0 ? '' : h.slice(i + 1);
-  const libRoutes = ['imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import', 'dz-artist', 'dz-album'];
+  $('#view').dataset.screen = S.route;
+  const libRoutes = ['imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
-    a.classList.toggle('active', r === S.route || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
+    a.classList.toggle('active', r === S.route || (r === 'new' && ['dz-artist', 'dz-album'].includes(S.route)) || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
   });
   $$('#sidebar-playlists .nav-link').forEach(a => a.classList.toggle('active', (S.route === 'playlist' || S.route === 'smart') && a.dataset.pl === S.param));
   if (S.route !== 'review') stopTrackPreview();
@@ -1228,7 +1230,7 @@ function continueItems(only) {
     for (const [k, ch] of books()) {
       const sp = bookSpot(k); if (!sp?.started || sp.finished || narratingFor(ch[0].album)) continue;
       const st = bookStats(k);
-      out.push({ at: sp.at, html: contCard({ img: artOf(ch[0], 'full'), book: true, eb: 'Audiobook', t: ch[0].album || ch[0].title, s: `${leftTxt(st.left)} left`, pct: st.pct, act: `data-action="book-play" data-book="${esc(k)}"`, href: `#/book/${encodeURIComponent(k)}` }) });
+      out.push({ at: sp.at, html: contCard({ img: artOf(ch[0], 'full'), book: true, eb: 'Audiobook', t: ch[0].album || ch[0].title, s: `Chapter ${sp.i + 1} of ${ch.length} · ${leftTxt(st.left)} left`, pct: st.pct, act: `data-action="book-play" data-book="${esc(k)}"`, href: `#/book/${encodeURIComponent(k)}` }) });
     }
     for (const b of liveQueue()) {
       const p = S.pod.prog['v:' + b.id]; if (!p || b.status === 'done') continue;
@@ -1236,9 +1238,10 @@ function continueItems(only) {
     }
   }
   if (want('podcasts')) for (const [id, p] of Object.entries(S.pod.prog)) {
-    const ep = S.ext.get(id); if (!ep || p.done || p.t <= 5 || ep.kind === 'yt' || isBook(ep)) continue;
+    const ep = S.ext.get(id) || S.tracks.get(id);
+    if (!ep || p.done || !(p.t > 0) || (ep.kind !== 'episode' && ep.category !== 'Talks & Lectures')) continue;
     const d = ep.duration || p.d || 0;
-    out.push({ at: p.at || 0, html: contCard({ img: ep.art || artOf(ep), eb: ep.kind === 'episode' ? 'Podcast' : 'Lecture', t: ep.title, s: ep.artist || '', pct: d ? p.t / d * 100 : 0, act: ep.kind === 'episode' ? `data-action="pod-play" data-id="${esc(id)}"` : `data-play-list="${listKey([id], ep.title)}" data-i="0"` }) });
+    out.push({ at: p.at || 0, html: contCard({ img: ep.art || artOf(ep), eb: ep.kind === 'episode' ? 'Podcast' : 'Lecture', t: ep.title, s: d > p.t ? `${ep.artist ? ep.artist + ' · ' : ''}${leftTxt(d - p.t)} left` : `At ${fmt(p.t)}`, pct: d ? p.t / d * 100 : 0, act: ep.kind === 'episode' ? `data-action="pod-play" data-id="${esc(id)}"` : `data-play-list="${listKey([id], ep.title)}" data-i="0"` }) });
   }
   if (want('quran') && S.quranSpot) {
     const q = S.quranSpot, s = qList()?.[q.surah - 1];
@@ -2630,7 +2633,12 @@ function paintNow(t) {
   // the player adapts to what's playing: music, a book, a talk (podcast or lecture) or Quran
   const ctx = playCtx(t); for (const c of ['music', 'book', 'talk', 'quran']) document.body.classList.toggle('ctx-' + c, ctx === c);
   { const sp = $('#p-speed'); if (sp) sp.textContent = (P.speed || 1) + '×'; }
-  { const tl = $('#tab-lyrics'); if (tl) tl.lastChild.textContent = isBook(t) ? 'Text' : 'Lyrics'; }
+  {
+    const label = ctx === 'book' || ctx === 'quran' ? 'Text' : ctx === 'talk' ? 'Notes' : 'Lyrics';
+    $('#tab-lyrics').lastChild.textContent = label;
+    $('#ic-lyrics-label').textContent = label;
+    $('#ic-lyrics').setAttribute('aria-label', label);
+  }
   $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
   $('#now-from').textContent = P.mode === 'flow' ? 'Fof Flow' : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
@@ -2799,7 +2807,8 @@ for (const el of engine.all) {
   }));
 }
 function bindSeek(sel) {
-  const r = $(sel);
+  const r = $(sel), hint = sel === '#now-seek' ? $('#now-seek-preview') : null;
+  const hideHint = () => { if (hint) hint.hidden = true; };
   let drag = null, endedAt = 0, idle = null;
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
@@ -2811,9 +2820,10 @@ function bindSeek(sel) {
     clearTimeout(idle);
     idle = null;
     seeking = false;
+    hideHint();
   });
   // A drag that loses its last event must never leave the bar frozen: when nothing is holding it, let go.
-  const release = () => { clearTimeout(idle); idle = null; if (!drag && seeking) { seeking = false; paintTime(); } };
+  const release = () => { clearTimeout(idle); idle = null; if (!drag && seeking) { seeking = false; hideHint(); paintTime(); } };
   const duration = () => {
     const d = engine.el.duration;
     return Number.isFinite(d) && d > 0 ? d : 0;
@@ -2822,11 +2832,16 @@ function bindSeek(sel) {
     seeking = true;
     paintRange(r);
     const d = duration(), time = r.valueAsNumber / 1000 * d;
+    if (hint && d) {
+      hint.value = fmt(time);
+      hint.style.setProperty('--seek-preview', `${r.valueAsNumber / 10}%`);
+      hint.hidden = false;
+    }
     $('#p-cur').textContent = $('#now-cur').textContent = fmt(time);
     $('#p-dur').textContent = $('#now-dur').textContent = '-' + fmt(d - time);
   };
   const commit = () => {
-    seeking = false; clearTimeout(idle); idle = null;
+    seeking = false; hideHint(); clearTimeout(idle); idle = null;
     const d = duration();
     if (d) {
       if (P.resumeId === current()?.id) P.resumeAt = 0;
@@ -2853,6 +2868,7 @@ function bindSeek(sel) {
       haptic();
     } else {
       seeking = false;
+      hideHint();
       paintTime();
     }
   };
@@ -2864,10 +2880,10 @@ function bindSeek(sel) {
     preview();
     clearTimeout(idle); if (!drag && !r.matches(':active')) idle = setTimeout(release, 1500);
   });
-  r.addEventListener('change', () => { if (nativeEcho()) { seeking = false; paintTime(); return; } commit(); });
+  r.addEventListener('change', () => { if (nativeEcho()) { seeking = false; hideHint(); paintTime(); return; } commit(); });
   r.addEventListener('touchstart', e => { r.dataset.touch = '1'; e.preventDefault(); }, { passive: false });
   r.addEventListener('blur', () => {
-    if (!drag && seeking) { seeking = false; paintTime(); }
+    if (!drag && seeking) { seeking = false; hideHint(); paintTime(); }
   });
   r.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' || !e.isPrimary || !duration()) return;
@@ -2927,7 +2943,7 @@ function placeYt() {
   if (r && r.width < 40) r = null;
   if (!r) {
     const w = innerWidth <= 760 ? 176 : 224, ht = Math.round(w * 9 / 16);
-    const pb = open ? { top: innerHeight - 250 } : $('#player').getBoundingClientRect();
+    const pb = open ? $('.now-dock').getBoundingClientRect() : $('#player').getBoundingClientRect();
     r = { left: innerWidth - w - 14, top: Math.max(8, pb.top - ht - 12), width: w, height: ht };
   }
   h.classList.toggle('big', open);
@@ -2978,7 +2994,7 @@ function cycleSpeed() { P.speed = SPEEDS[(SPEEDS.indexOf(P.speed) + 1) % SPEEDS.
  * A copy of the cover moves between the two spots while the sheet slides; the real covers are hidden meanwhile.
  */
 function coverFlight(opening) {
-  if (innerWidth > 820 || document.documentElement.dataset.motion === 'reduce' || !$('#p-art')?.src) return;
+  if (innerWidth > 820 || matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduce' || !$('#p-art')?.src) return;
   const n = $('#now'), mini = $('#p-art'), big = $('#now-art');
   const m = mini.getBoundingClientRect(); if (!m.width) return;
   // the big cover's spot once the sheet has finished sliding (measured against the sheet itself)
@@ -2994,15 +3010,15 @@ function coverFlight(opening) {
   const a = img.animate([
     { transform: `translate(${from.left}px,${from.top}px)`, width: from.width + 'px', height: from.height + 'px', borderRadius: from.r + 'px' },
     { transform: `translate(${to.left}px,${to.top}px)`, width: to.width + 'px', height: to.height + 'px', borderRadius: to.r + 'px' },
-  ], { duration: 520, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
+  ], { duration: 300, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
   const done = () => { img.remove(); big.style.opacity = ''; mini.style.opacity = ''; };
   a.onfinish = done; a.oncancel = done; setTimeout(done, 800);
 }
 function openNow(panel) {
   if (!current()) return;
-  const n = $('#now'); if (!panel && !n.classList.contains('open')) coverFlight(true); n.classList.add('open'); n.setAttribute('aria-hidden', 'false'); document.body.classList.add('now-is-open');
+  const n = $('#now'), wasOpen = n.classList.contains('open'); if (!panel && !wasOpen) coverFlight(true); n.classList.add('open'); n.setAttribute('aria-hidden', 'false'); document.body.classList.add('now-is-open');
   if (panel) { P.panel = panel; n.classList.add('panel-open'); } else if (innerWidth <= 820) n.classList.remove('panel-open');
-  history.pushState({ now: true }, ''); P.nowState = true;
+  if (!wasOpen) { history.pushState({ now: true }, ''); P.nowState = true; }
   renderPanel(); kickYt();
 }
 function closeNow(fromPop) {
@@ -3013,13 +3029,28 @@ function closeNow(fromPop) {
   if (!fromPop && P.nowState) { P.nowState = false; history.back(); }
 }
 window.addEventListener('popstate', () => { if ($('#now').classList.contains('open')) { P.nowState = false; closeNow(true); } });
+function closeNowPanel() {
+  const n = $('#now');
+  n.classList.remove('panel-open', 'lyrics-full');
+  setPanelTabs();
+  $('#ic-' + P.panel)?.focus({ preventScroll: true });
+  kickYt();
+}
 function setPanelTabs() {
   const show = $('#now').classList.contains('panel-open') || innerWidth > 820;
+  const label = P.panel === 'lyrics' ? $('#ic-lyrics-label').textContent : P.panel === 'artist' ? 'Artist' : 'Queue';
+  $('#now-sheet-title').textContent = label;
   $('#tab-lyrics').classList.toggle('on', show && P.panel === 'lyrics');
   $('#tab-queue').classList.toggle('on', show && P.panel === 'queue');
+  for (const k of ['lyrics', 'artist', 'queue']) {
+    const b = $('#ic-' + k), on = show && P.panel === k;
+    b.classList.toggle('on-panel', on);
+    b.setAttribute('aria-expanded', on);
+  }
 }
 async function renderPanel() {
   setPanelTabs();
+  if (innerWidth <= 820 && !$('#now').classList.contains('panel-open')) return;
   const box = $('#now-panel');
   $('#lyrics-expand').hidden = P.panel !== 'lyrics';
   if (P.panel === 'queue') { $('#lyrics-return').hidden = true; return renderQueue(); }
@@ -3658,6 +3689,7 @@ document.addEventListener('click', async e => {
       case 'shazam-help': return shazamHelp();
       case 'connect-mac': return connectMac();
       case 'dz-preview': return dzPreview(a);
+      case 'retry-discover-detail': discoverDetails.get(S.route + '/' + S.param, { retry: true }); return render();
       case 'dc-type': DC.type = id; DC.results = null; render(); return dcSearch();
       case 'yt': { e.stopPropagation(); dzStop(false); const url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(a.dataset.q + ' official video'); if (IN_APP) location.href = url; else window.open(url, '_blank', 'noopener'); return; }
       case 'go-artist': { closeSheet?.(); closeNow(); return setTimeout(() => go('artist/' + encodeURIComponent(a.dataset.name)), 60); }
@@ -3719,13 +3751,18 @@ document.addEventListener('click', async e => {
       case 'close-now': return closeNow();
       case 'open-lyrics': return openNow('lyrics');
       case 'open-queue': return openNow('queue');
+      case 'close-now-panel': return closeNowPanel();
       case 'tab-lyrics': case 'tab-queue': case 'tab-artist': {
         const p = a.dataset.action.slice(4); const n = $('#now');
-        if (innerWidth <= 820 && n.classList.contains('panel-open') && P.panel === p) n.classList.remove('panel-open'); else { P.panel = p; n.classList.add('panel-open'); } kickYt();
-        if (p === 'queue') n.classList.remove('lyrics-full');
+        if (innerWidth <= 820 && n.classList.contains('panel-open') && P.panel === p) return closeNowPanel();
+        if (P.panel !== p) $('#now-panel').scrollTop = 0;
+        P.panel = p;
+        n.classList.add('panel-open');
         if (p !== 'lyrics') n.classList.remove('lyrics-full');
-        for (const k of ['lyrics', 'artist', 'queue']) $('#ic-' + k)?.classList.toggle('on-panel', n.classList.contains('panel-open') && P.panel === k);
-        return renderPanel();
+        renderPanel();
+        if (innerWidth <= 820) $('#now-sheet-title').focus({ preventScroll: true });
+        kickYt();
+        return;
       }
       case 'dl': return downloadSongs(a.dataset.ids.split(','), '');
       case 'dl-remove': return confirmSheet('Remove downloads?', 'These songs leave this device but still stream from your cloud library.', 'Remove', () => removeDownloads(a.dataset.ids.split(',')), false);
@@ -4899,8 +4936,8 @@ VIEWS.books = () => {
     const [k, ch, sp] = pick, st = bookStats(k), t = ch[sp.i] || ch[0], playing = ch.some(c => c.id === current()?.id) && !engine.el.paused;
     hero = `<div class="bk-hero-row"><a href="#/book/${encodeURIComponent(k)}">${bookCover(t, 'big')}</a><div class="bk-hero-meta">
         <div class="bk-eb">${sp.started && !sp.finished ? 'Continue listening' : narratingFor(t.album) ? 'Preparing · ' + readyTxt(ch, narratingFor(t.album)) : 'Start listening'}</div><a class="bk-ht" href="#/book/${encodeURIComponent(k)}">${esc(t.album || t.title)}</a><div class="bk-ha">${esc(t.artist)}</div>
-        <div class="bk-hc ellipsis">${esc(t.title)}</div><div class="bk-hp"><span class="pod-bar"><i style="width:${st.pct}%"></i></span>${esc(leftTxt(sp.started ? st.left : st.total))}${sp.started ? ' left' : ''}</div></div></div>
-      <div class="bk-acts"><button class="bk-btn light" data-action="book-play" data-book="${esc(k)}">${icon(playing ? 'pause' : 'play')}${playing ? 'Pause' : 'Listen'}</button><button class="bk-btn glass" data-action="book-read" data-book="${esc(k)}">${icon('read')}Read</button></div>`;
+        <div class="bk-hc ellipsis">${sp.started && !sp.finished ? `Chapter ${sp.i + 1} of ${ch.length} · ` : ''}${esc(t.title)}</div><div class="bk-hp"><span class="pod-bar"><i style="width:${st.pct}%"></i></span>${esc(leftTxt(sp.started ? st.left : st.total))}${sp.started ? ' left' : ''}</div></div></div>
+      <div class="bk-acts"><button class="bk-btn light" data-action="book-play" data-book="${esc(k)}">${icon(playing ? 'pause' : 'play')}${playing ? 'Pause' : sp.started && !sp.finished ? 'Continue' : 'Listen'}</button><button class="bk-btn glass" data-action="book-read" data-book="${esc(k)}">${icon('read')}Read</button></div>`;
   }
   const f = S.bookFilter || 'all';
   const bq = fold(S.bookQ || ''), sortBy = S.bookSort || 'recent';
@@ -4933,12 +4970,14 @@ VIEWS.book = () => {
 VIEWS.podcasts = () => {
   S.pod.subs.forEach(s => showEps(s.id));
   const topicTiles = pods.TOPICS.map(t => `<a class="pod-topic" href="#/topic/${t.key}" style="--c:${t.color}"><span>${t.name}</span></a>`).join('');
-  const up = upNext();
+  const resume = continueItems('podcasts');
+  const up = upNext().filter(e => !S.pod.prog[e.id]?.t);
   const latest = S.pod.subs.flatMap(s => (PC.eps.get(s.id) || []).slice(0, 3)).sort((a, b) => b.date - a.date).slice(0, 8);
   const starter = S.pod.subs.length ? null : topicShows('islam');
   return `<div class="page-head"><h1>Podcasts</h1></div>
     <div class="pod-search"><label class="search-box">${icon('search')}<input id="pod-q" class="input" type="search" placeholder="Shows, episodes, topics" autocomplete="off" value="${esc(PC.q)}" enterkeyhint="search"></label><div class="pod-suggest" id="pod-suggest"></div></div>
     <div id="pod-results">${PC.results ? podResults() : ''}</div>
+    ${!PC.results ? contRow(resume) : ''}
     ${up.length ? `<section class="section"><div class="section-head"><h2>Up Next</h2></div><div class="up-list">${up.slice(0, 6).map(upRow).join('')}</div></section>` : ''}
     <section class="section"><div class="section-head"><h2>Browse Topics</h2></div><div class="pod-topics">${topicTiles}</div></section>
     ${latest.length ? `<section class="section"><div class="section-head"><h2>New Episodes</h2></div><div class="pod-eps">${latest.map(e => epRow(e)).join('')}</div></section>` : ''}
@@ -5969,7 +6008,7 @@ function ownedKeys() {
   DC.owned = m; DC.ownedAt = S.tracks.size; return m;
 }
 const owns = (title, artist) => ownedKeys().has(nrm(title) + '|' + nrm(artist));
-const dzTrack = r => ({ id: r.id, title: r.title_short || r.title, artist: r.artist?.name || '', album: r.album?.title || '', art: r.album?.cover_medium || r.album?.cover || '', preview: r.preview || '' });
+const dzTrack = r => ({ id: r.id, title: r.title || r.title_short, artist: r.artist?.name || '', album: r.album?.title || '', art: r.album?.cover_medium || r.album?.cover || '', preview: r.preview || '' });
 /** One song row: preview on the cover, YouTube button, or "In library". */
 function dcRow(r) {
   const have = owns(r.title, r.artist);
@@ -6017,18 +6056,33 @@ function loadNew() {
   const here = () => S.route === 'new' && !DC.q;
   if (!DC.sugg && !DC.cacheTried) { DC.cacheTried = true; kv.get('discover', null).then(c => { if (c && Date.now() - c.at < 12 * 36e5 && !DC.sugg) { DC.sugg = c.v; if (here()) render(); } }); }
   if (!DC.fresh && !DC.loading && navigator.onLine) { DC.loading = true; loadSuggestions().then(x => { DC.sugg = x; DC.fresh = true; kv.set('discover', { at: Date.now(), v: x }); }).catch(e => { console.warn('discover', e); DC.sugg = DC.sugg || { because: [], loved: [], genre: null }; }).finally(() => { DC.loading = false; if (here()) render(); }); }
-  if (!DC.rel && !DC.relLoading && navigator.onLine) {
-    DC.relLoading = true;
-    kv.get('releases', null).then(c => { if (c && !DC.rel) { DC.rel = c.v; if (here()) render(); } });
-    kv.get('newsongs', null).then(c => { if (c && !DC.newSongs) { DC.newSongs = c.v; if (here()) render(); } });
+  if (!DC.releaseCacheTried) {
+    DC.releaseCacheTried = true;
+    kv.get('releases', null).then(c => { if (c?.v && !DC.rel) { DC.rel = c.v; if (here()) render(); } }).catch(() => {});
+    kv.get('newsongs', null).then(c => { if (c?.v && !DC.newSongs) { DC.newSongs = c.v; if (here()) render(); } }).catch(() => {});
+  }
+  if (!DC.releaseRefreshStarted && navigator.onLine) {
+    DC.releaseRefreshStarted = true;
     newReleases().then(async x => {
-      DC.rel = x; kv.set('releases', { at: Date.now(), v: x });
-      // the strongest song from each new release
-      const albums = await Promise.all(x.slice(0, 12).map(a => dz('album/' + a.id).catch(() => null)));
+      if (x.length || !DC.rel?.length) DC.rel = x;
+      if (x.length) kv.set('releases', { at: Date.now(), v: x });
+      if (here()) render();
+      // Sample one release per album family. Limit background work so it doesn't compete with a tap.
+      const releases = groupReleases(x).slice(0, 12);
+      const albums = [];
+      for (let i = 0; i < releases.length; i += 2) {
+        if (!here() || navigator.connection?.saveData) break;
+        albums.push(...await Promise.all(releases.slice(i, i + 2).map(async a => {
+          const entry = discoverDetails.get('dz-album/' + a.id);
+          await entry.pending;
+          return entry.data;
+        })));
+      }
+      if (!albums.some(Boolean)) return;
       DC.newSongs = albums.filter(Boolean).flatMap(al => { const ts = (al.tracks?.data || []).filter(r => r.preview); const best = ts.slice().sort((p, q) => (q.rank || 0) - (p.rank || 0))[0]; return best ? [{ ...dzTrack(best), artist: best.artist?.name || al.artist?.name || '', album: al.title, art: al.cover_medium, date: al.release_date }] : []; });
       kv.set('newsongs', { at: Date.now(), v: DC.newSongs });
       if (here()) render();
-    }).catch(() => {});
+    }).catch(e => console.warn('Discover releases', e));
   }
 }
 const relKind = a => a.type === 'single' ? 'NEW SINGLE' : a.type === 'ep' ? 'NEW EP' : 'NEW ALBUM';
@@ -6053,18 +6107,23 @@ VIEWS.new = () => {
   const sg = DC.sugg;
   const search = `<label class="search-box dc-search">${icon('search')}<input id="dc-q" class="input" type="search" placeholder="Search any song, artist or album" value="${esc(DC.q)}" autocomplete="off" enterkeyhint="search"></label>`;
   if (DC.q) return `<div class="page-head"><h1>Discover</h1></div>${search}<div class="seg q-seg">${[['track', 'Songs'], ['artist', 'Artists'], ['album', 'Albums']].map(([k, l]) => `<button class="${DC.type === k ? 'on' : ''}" data-action="dc-type" data-id="${k}">${l}</button>`).join('')}</div><div id="dc-body">${dcResults()}</div>`;
-  const songs = (DC.newSongs || []).filter(r => r.preview);
+  const displayed = new Set();
+  const songs = distinctRecommendations((DC.newSongs || []).filter(r => r.preview), displayed);
+  const because = (sg?.because || []).map(b => ({ ...b, items: distinctRecommendations(b.items, displayed) })).filter(b => b.items.length);
+  const loved = distinctRecommendations(sg?.loved || [], displayed);
+  const genre = sg?.genre ? distinctRecommendations(sg.genre.items, displayed) : [];
+  const releases = groupReleases(DC.rel || []);
   const upd = updatedPlaylists();
   const loading = !sg && !DC.rel;
   return `<div class="page-head"><h1>Discover</h1></div>${search}
-    ${DC.rel?.length ? `<section class="section"><div class="section-head"><h2>New from your artists</h2></div><div class="rel-grid">${DC.rel.slice(0, 8).map(relTile).join('')}</div></section>` : ''}
+    ${releases.length ? `<section class="section"><div class="section-head"><h2>New from your artists</h2></div><div class="rel-grid">${releases.slice(0, 8).map(relTile).join('')}</div></section>` : ''}
     ${(wants().filter(w => !w.arrived)).length ? `<section class="section"><div class="section-head"><h2>Your Want list</h2><a class="see-all" href="#/import/want">See all</a></div><div class="dc-list">${(wants().filter(w => !w.arrived)).slice(0, 4).map(w => `<div class="dc-row${w.preview ? ' am-dz-row' : ''}" ${w.preview ? `data-action="dz-preview" data-url="${esc(w.preview)}"` : ''}><span class="am-dz-art dc-art"><img loading="lazy" src="${esc(w.art)}" alt="">${w.preview ? `<span class="am-dz-btn">${icon('play')}</span>` : ''}</span><span class="dc-main"><b class="ellipsis">${esc(w.title)}</b><em class="ellipsis">${esc(w.artist)}</em></span>${w.preview ? '<span class="rel-pv">Preview</span>' : ''}</div>`).join('')}</div></section>` : ''}
     ${songs.length ? `<section class="section"><div class="section-head"><h2>Best New Songs for You</h2></div><div class="nw-grid">${songs.map(dcRow).join('')}</div></section>` : ''}
     ${upd.length ? `<section class="section"><div class="section-head"><h2>Updated Playlists</h2></div><div class="shelf">${upd.map(collCard).join('')}</div></section>` : ''}
     ${loading ? `<div class="pod-loading">${navigator.onLine ? 'Finding what’s new for you…' : 'Connect to the internet to see what’s new.'}</div>` : ''}
-    ${sg ? `${sg.because.map(b => `<section class="section"><div class="section-head"><h2>Because you play ${esc(b.name)}</h2></div><div class="shelf dc-shelf">${b.items.map(dcCard).join('')}</div></section>`).join('')}
-      ${sg.loved.length ? `<section class="section"><div class="section-head"><h2>More from artists you love</h2></div><div class="nw-grid">${sg.loved.slice(0, 12).map(dcRow).join('')}</div></section>` : ''}
-      ${sg.genre ? `<section class="section"><div class="section-head"><h2>Popular in ${esc(sg.genre.name)}</h2></div><div class="shelf dc-shelf">${sg.genre.items.map(dcCard).join('')}</div></section>` : ''}` : ''}`;
+    ${sg ? `${because.map(b => `<section class="section"><div class="section-head"><h2>Because you play ${esc(b.name)}</h2></div><div class="shelf dc-shelf">${b.items.map(dcCard).join('')}</div></section>`).join('')}
+      ${loved.length ? `<section class="section"><div class="section-head"><h2>More from artists you love</h2></div><div class="nw-grid">${loved.slice(0, 12).map(dcRow).join('')}</div></section>` : ''}
+      ${genre.length ? `<section class="section"><div class="section-head"><h2>Popular in ${esc(sg.genre.name)}</h2></div><div class="shelf dc-shelf">${genre.map(dcCard).join('')}</div></section>` : ''}` : ''}`;
 };
 function dcResults() {
   const r = DC.results;
@@ -6093,24 +6152,52 @@ function bindDiscover() {
     if (DC.q.trim()) i._t = setTimeout(dcSearch, 250);
   });
 }
+const discoverDetails = createDetailCache({
+  read: () => kv.get('discover-details', []),
+  write: data => kv.set('discover-details', data),
+  online: () => navigator.onLine,
+  notify: key => { if (key === S.route + '/' + S.param) render(); },
+  fetchDetail: key => {
+    const [type, id] = key.split('/');
+    return within(type === 'dz-album'
+      ? dz('album/' + id).then(a => a?.title && Array.isArray(a.tracks?.data) ? a : null)
+      : Promise.all([dz('artist/' + id), dz(`artist/${id}/top?limit=50`)])
+        .then(([artist, top]) => artist?.name && Array.isArray(top?.data) ? { artist, tracks: top.data } : null), 7000, null);
+  },
+});
+function discoverDetailBody(entry, tracks) {
+  if (entry.data) return tracks.length ? `<div class="dc-list">${tracks.map(dcRow).join('')}</div>` : '<p class="note">No tracks are listed for this release.</p>';
+  if (entry.status !== 'error') return '<div class="dc-loading" role="status"><span class="muted">Loading tracks…</span><div aria-hidden="true"><i></i><i></i><i></i></div></div>';
+  const text = navigator.onLine ? 'Tracks couldn’t load.' : 'Connect to the internet to load these tracks.';
+  return `<div class="dc-loading" role="status"><p>${text}</p><button class="btn small" data-action="retry-discover-detail">Try again</button></div>`;
+}
+function discoverDetailHead({ title, artist, art, label, round = false, action = '' }) {
+  return `${back()}<header class="pod-head dc-detail-head">${art ? `<img class="${round ? 'round-img' : ''}" src="${esc(art)}" alt="">` : `<div class="dc-detail-art ${round ? 'round-img' : ''}" aria-hidden="true">${icon(round ? 'artist' : 'album')}</div>`}
+    <div><div class="eyebrow">${label}</div><h1>${esc(title)}</h1>${artist ? `<div class="muted">${esc(artist)}</div>` : ''}${action}</div></header>`;
+}
 VIEWS['dz-artist'] = () => {
-  const id = S.param; DC.art = DC.art || new Map();
-  if (!DC.art.has(id)) { DC.art.set(id, null); Promise.all([dz('artist/' + id), dz(`artist/${id}/top?limit=50`)]).then(([a, t]) => { DC.art.set(id, { a, tracks: (t?.data || []).map(dzTrack) }); if (S.route === 'dz-artist') render(); }); }
-  const d = DC.art.get(id);
-  if (!d) return `${back()}<div class="pod-loading">Loading…</div>`;
-  const missing = d.tracks.filter(r => !owns(r.title, r.artist)), have = d.tracks.length - missing.length;
-  return `${back()}<div class="pod-head"><img class="round-img" src="${esc(d.a?.picture_big || '')}" alt=""><div><h1>${esc(d.a?.name || '')}</h1><div class="muted">${have ? `${have} of their top ${d.tracks.length} in your library` : 'None in your library yet'}</div>
-      ${groups('creditedArtist').has(d.a?.name) ? `<div class="pod-head-actions"><a class="btn" href="#/artist/${encodeURIComponent(d.a.name)}">Your songs</a></div>` : ''}</div></div>
-    <section class="section"><div class="section-head"><h2>Popular songs</h2></div><div class="dc-list">${d.tracks.map(dcRow).join('')}</div></section>`;
+  const id = S.param;
+  if (!/^\d+$/.test(id)) return back() + '<p class="note">Artist details are unavailable.</p>';
+  const entry = discoverDetails.get('dz-artist/' + id);
+  const a = entry.data?.artist || (DC.type === 'artist' ? DC.results?.find(r => String(r.id) === id) : null);
+  const tracks = (entry.data?.tracks || []).map(dzTrack);
+  const action = a?.name && groups('creditedArtist').has(a.name) ? `<div class="pod-head-actions"><a class="btn" href="#/artist/${encodeURIComponent(a.name)}">Your songs</a></div>` : '';
+  return discoverDetailHead({ title: a?.name || 'Artist details', art: a?.picture_medium || a?.picture_big, label: 'Discover', round: true, action })
+    + `<section class="section"><div class="section-head"><h2>Popular songs</h2></div>${discoverDetailBody(entry, tracks)}</section>`;
 };
 VIEWS['dz-album'] = () => {
-  const id = S.param; DC.alb = DC.alb || new Map();
-  if (!DC.alb.has(id)) { DC.alb.set(id, null); dz('album/' + id).then(a => { DC.alb.set(id, a); if (S.route === 'dz-album') render(); }); }
-  const a = DC.alb.get(id);
-  if (!a) return `${back()}<div class="pod-loading">Loading…</div>`;
-  const tracks = (a.tracks?.data || []).map(r => ({ ...dzTrack(r), album: a.title, art: a.cover_medium }));
-  return `${back()}<div class="pod-head"><img src="${esc(a.cover_big || '')}" alt=""><div><h1>${esc(a.title)}</h1><div class="muted">${esc(a.artist?.name || '')}${a.release_date ? ' · ' + a.release_date.slice(0, 4) : ''}</div></div></div>
-    <section class="section"><div class="dc-list">${tracks.map(dcRow).join('')}</div></section>`;
+  const id = S.param;
+  if (!/^\d+$/.test(id)) return back() + '<p class="note">Album details are unavailable.</p>';
+  const entry = discoverDetails.get('dz-album/' + id);
+  const group = groupReleases(DC.rel || []).find(g => g.versions.some(v => String(v.id) === id));
+  const seed = group?.versions.find(v => String(v.id) === id);
+  const hit = DC.type === 'album' ? DC.results?.find(r => String(r.id) === id) : null;
+  const album = entry.data;
+  const tracks = (album?.tracks?.data || []).map(r => ({ ...dzTrack(r), album: album.title, art: album.cover_medium }));
+  const versions = group?.versions.length > 1 ? `<details class="dc-versions"><summary>Versions (${group.versions.length})</summary><ul>${group.versions.map(v => `<li><a class="btn small" href="#/dz-album/${v.id}" ${String(v.id) === id ? 'aria-current="page"' : ''}>${esc(v.title)}</a></li>`).join('')}</ul></details>` : '';
+  return discoverDetailHead({ title: album?.title || seed?.title || hit?.title || 'Album details', artist: album?.artist?.name || seed?.artist || hit?.artist?.name,
+    art: album?.cover_medium || seed?.art || hit?.cover_medium, label: 'Discover' }) + versions
+    + `<section class="section"><div class="section-head"><h2>Tracks</h2></div>${discoverDetailBody(entry, tracks)}</section>`;
 };
 
 /* =====================================================================
@@ -6197,7 +6284,7 @@ async function newReleases() {
   const score = new Map(); for (const t of all) { const a = mainArtist(t.artist); if (/^unknown/i.test(a)) continue; score.set(a, (score.get(a) || 0) + (t.plays || 0) * 2 + (t.liked ? 6 : 0) + 1); }
   const fav = [...score].sort((a, b) => b[1] - a[1]).map(x => x[0]).slice(0, 20);
   const cutoff = Date.now() - 75 * 864e5;
-  const lists = await Promise.all(fav.map(async name => { const id = await dzArtistId(name); if (!id) return []; const j = await dz(`artist/${id}/albums?limit=8`); return (j?.data || []).filter(a => Date.parse(a.release_date) >= cutoff).map(a => ({ id: a.id, title: a.title, artist: name, date: a.release_date, art: a.cover_medium, type: a.record_type })); }));
+  const lists = await Promise.all(fav.map(async name => { const id = await dzArtistId(name); if (!id) return []; const j = await dz(`artist/${id}/albums?limit=8`); return (j?.data || []).filter(a => Date.parse(a.release_date) >= cutoff).map(a => ({ id: a.id, title: a.title, artist: name, artistId: id, date: a.release_date, art: a.cover_medium, type: a.record_type })); }));
   const seen = new Set();
   return lists.flat().filter(a => !seen.has(a.id) && seen.add(a.id)).sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 16);
 }
@@ -6602,7 +6689,6 @@ VIEWS.drive = () => {
       <button class="dr-tile flow" data-action="flow">${icon('flow')}<b>Fof Flow</b></button>
       <button class="dr-tile" data-action="drive-pod">${icon('podcast')}<b>Podcasts</b><em class="ellipsis">${lastEp ? esc(S.ext.get(lastEp[0]).title) : 'Newest episode'}</em></button>
       <button class="dr-tile" data-action="drive-quran">${icon('quran')}<b>Quran</b><em class="ellipsis">${S.quranSpot ? 'Pick up where you left off' : 'Start listening'}</em></button>
-      <button class="dr-tile" data-action="drive-maps">${icon('car')}<b>Directions</b><em>Apple or Google Maps</em></button>
     </div></div>`;
 };
 function paintDrive(t) {
@@ -6616,20 +6702,6 @@ async function drivePod() {
   for (const s of S.pod?.subs || []) { const r = await pods.episodes(s.id).catch(() => null); const ep = r?.episodes?.[0]; if (ep) { PC.ep = PC.ep || new Map(); PC.ep.set(ep.id, ep); saveExt({ ...ep, ...(S.ext.get(ep.id) || {}) }); return podPlay(ep.id); } }
   toast('Follow a show in Podcasts first');
 }
-function driveMaps() {
-  const open = u => { if (IN_APP) location.href = u; else window.open(u, '_blank'); };
-  sheet(`<h2>Directions</h2><p class="muted">Your music keeps playing while you drive.</p>
-    <input id="dr-dest" class="input full" placeholder="Where to? (optional)" autocomplete="off" enterkeyhint="go">
-    <div class="dr-maps"><button class="btn primary big" data-m="apple">Apple Maps</button><button class="btn big" data-m="google">Google Maps</button></div>`, el => {
-    el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
-      const q = el.querySelector('#dr-dest').value.trim(), e = encodeURIComponent(q);
-      const u = b.dataset.m === 'apple' ? (q ? `https://maps.apple.com/?daddr=${e}&dirflg=d` : 'https://maps.apple.com/') : IS_IOS ? (q ? `comgooglemaps://?daddr=${e}&directionsmode=driving` : 'comgooglemaps://') : (q ? `https://www.google.com/maps/dir/?api=1&destination=${e}&travelmode=driving` : 'https://www.google.com/maps');
-      closeSheet(); open(u);
-      if (b.dataset.m === 'google' && IS_IOS) setTimeout(() => { if (!document.hidden) open(q ? `https://www.google.com/maps/dir/?api=1&destination=${e}&travelmode=driving` : 'https://www.google.com/maps'); }, 1200);
-    });
-  });
-}
-
 /* actions for the screens above */
 const ACT2 = {
   'add-book': async () => {
@@ -6650,7 +6722,6 @@ const ACT2 = {
   'drive-exit': () => go(S.driveFrom && S.driveFrom !== 'drive' ? S.driveFrom : 'home'),
   'drive-pod': () => drivePod(),
   'drive-quran': () => S.quranSpot ? qResume() : qPlay(1),
-  'drive-maps': () => driveMaps(),
 };
 
 /* for checking things from the console */
