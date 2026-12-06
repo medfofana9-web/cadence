@@ -3624,10 +3624,11 @@ async function removeLocal(id) {
   tell({ k: 'gone', id });
   for (const m of [S.art, S.thumbs]) { const u = m.get(id); if (u?.startsWith('blob:')) URL.revokeObjectURL(u); m.delete(id); }
 }
-function confirmDelete(id) {
+function confirmDelete(id, { duplicate = false } = {}) {
   const t = T(id);
   confirmSheet(`Remove “${t.title}”?`, `It’s removed from Fof Music${S.user && t.cloud ? ' on all your devices' : ''}.${S.folder ? ` Its file moves out of “${S.folder.name}” into a “${REMOVED_DIR}” folder, so it isn’t added again.` : ' The original file on your computer is not touched.'}`, 'Remove', async () => {
-    const moved = await moveOutOfFolder(t);
+    const move = moveOutOfFolder(t);
+    const moved = await (duplicate ? within(move, 5000, false) : move);
     await removeLocal(id);
     for (const p of S.playlists.values()) if (p.tracks.includes(id)) { p.tracks = p.tracks.filter(x => x !== id); savePlaylist(p); }
     if (S.user && t.cloud) cloud.deleteTrack(id).catch(syncFailed);
@@ -4080,7 +4081,7 @@ document.addEventListener('click', async e => {
       case 'upload-local': return uploadLocal();
       case 'pin-playlist': return togglePinnedPlaylist(id);
       case 'retry-import-upload': return retryImportUpload(id);
-      case 'dup-remove': return confirmDelete(id);
+      case 'dup-remove': return confirmDelete(id, { duplicate: true });
       case 'dup-ignore': S.dupIgnore.push(a.dataset.key); kv.set('dupIgnore', S.dupIgnore); queueStatePush(); return render();
       case 'clear-device': return confirmSheet('Remove downloads?', 'Songs stay in your cloud library and stream when you play them.', 'Remove', async () => { for (const t of S.tracks.values()) if (t.cloud && t.local) { await db.del('audio', t.id); t.local = false; await saveTrack(t, { sync: false }); } render(); }, false);
       case 'clear-history': return confirmSheet('Clear listening history?', 'Recently Played, Insights and Late Night start fresh. Play counts on songs stay.', 'Clear', async () => { S.log = []; S.history = []; S.ctxs = []; await Promise.all([kv.set('log', []), kv.set('history', []), kv.set('ctxs', [])]); queueStatePush(); render(); });
