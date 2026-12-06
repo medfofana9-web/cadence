@@ -294,7 +294,7 @@ async function natCheck() {
   natBusy = true;
   try {
     const pos = await natPos(), i = engine.i, act = engine.els[i], sp = engine.els[1 - i], pa = pos[i], ps = pos[1 - i];
-    if (!pa || !ps || engine.i !== i || performance.now() - Math.max(act._actAt || 0, sp._actAt || 0) < 3000) return;
+    if (!pa || !ps || engine.i !== i || act._starting || performance.now() - Math.max(act._actAt || 0, sp._actAt || 0) < 3000) return;
     const cur = current();
     if (ps.playing) {
       if (!pa.playing && cur && natTrack(1 - i) === cur.id) { // the sound is on the other player: follow it
@@ -2525,7 +2525,7 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   if (isBook(t)) { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 0) { P.resumeAt = pr.t; P.resumeId = t.id; } bookSpeed(true); } else if (P.bookRate) bookSpeed(false);
   if (t.kind === 'episode' || t.category === 'Talks & Lectures') { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 0) { P.resumeAt = pr.t; P.resumeId = t.id; } }
   paintNow(t);
-  try { const pr = engine.load(src, { gainDb: gainFor(t), autoplay }); if (NATIVE && !engine.ytOn) natMark(engine.i, t.id); await pr; }
+  try { const pr = engine.load(src, { gainDb: gainFor(t), autoplay, start: NATIVE && P.resumeId === id ? P.resumeAt : 0 }); if (NATIVE && !engine.ytOn) natMark(engine.i, t.id); await pr; }
   catch (e) { if (e.name === 'NotAllowedError') { updatePlayIcons(); } else if (e.name !== 'AbortError') console.warn(e); }
   if (generation !== trackLoad || current()?.id !== id) return false;
   if (autoplay) P.played.push(t.id);
@@ -2605,8 +2605,9 @@ function resumePlay() {
     if (streamRecovery.attempt >= RETRY_DELAYS.length) streamRecovery.attempt = 0;
     return retryStream(streamRecovery);
   }
-  if (t && el.paused) { const p = S.pod.prog[t.id]; const at = (isBook(t) || t.kind === 'episode' || t.category === 'Talks & Lectures') && p && !p.done ? p.t : spotNow(); if (at > 1 && !(el.duration && at >= el.duration - 1)) { P.resumeId = t.id; P.resumeAt = at; if (Math.abs((el.currentTime || 0) - at) > 2) { try { el.currentTime = at; } catch {} } } }
-  return el.play()?.catch?.(() => {});
+  let start;
+  if (t && el.paused) { const p = S.pod.prog[t.id]; const at = P.resumeId === t.id && P.resumeAt > 0 ? P.resumeAt : (isBook(t) || t.kind === 'episode' || t.category === 'Talks & Lectures') && p && !p.done ? p.t : spotNow(); if (at > 0.5 && !(el.duration && at >= el.duration - 0.2)) { P.resumeId = t.id; P.resumeAt = at; start = at; if (Math.abs((el.currentTime || 0) - at) > 0.2) { try { el.currentTime = at; } catch {} } } }
+  return (NATIVE && !engine.ytOn ? el.play(start) : el.play())?.catch?.(() => {});
 }
 function pausePlayback() {
   if (streamRecovery) streamRecovery.autoplay = false;
@@ -2657,7 +2658,7 @@ function addHistory(id) {
 }
 let saveT;
 /** Where you are in the current song, including a spot that hasn't been applied yet. */
-function spotNow() { const c = engine.el.currentTime || 0; return c > 0.5 ? c : (P.resumeId && P.resumeId === current()?.id ? P.resumeAt || 0 : c); }
+function spotNow() { const el = engine.el, c = el.currentTime || 0; const pending = P.resumeId && P.resumeId === current()?.id ? P.resumeAt || 0 : 0; return NATIVE && !engine.ytOn && pending && (el.paused || el._starting) ? pending : c > 0.5 ? c : pending || c; }
 function savePlayer(now) {
   clearTimeout(saveT);
   const w = () => kv.set('player', { queue: P.queue, idx: P.idx, shuffle: P.shuffle, repeat: P.repeat, context: P.context, contextRoute: P.contextRoute, mode: P.mode, seed: P.seed, autoAdded: [...P.autoAdded], played: P.played.slice(-100), time: spotNow(), at: P.activeAt || 0 });
@@ -2885,7 +2886,7 @@ for (const el of engine.all) {
   el.addEventListener('play', mine(() => { P.tick = 0; updatePlayIcons(); }));
   el.addEventListener('playing', mine(() => { LIVE.helloAt = 0; if (!P.isPlaying) liveSay('take'); P.isPlaying = true; P.activeAt = Date.now(); }));
   // iPhone ignores a jump made before a song starts loading; make it once playback begins
-  el.addEventListener('playing', mine(() => { if (P.resumeAt && current()?.id === P.resumeId) { const at = P.resumeAt; P.resumeAt = 0; P.resumeId = null; if (Math.abs(el.currentTime - at) > .2 && (!el.duration || at < el.duration)) el.currentTime = at; } }));
+  el.addEventListener('playing', mine(() => { if (!el._starting && P.resumeAt && current()?.id === P.resumeId) { const at = P.resumeAt; P.resumeAt = 0; P.resumeId = null; if (Math.abs(el.currentTime - at) > .2 && (!el.duration || at < el.duration)) el.currentTime = at; } }));
   el.addEventListener('seeked', mine(() => saveCurrentListeningSpot(true)));
   el.addEventListener('pause', mine(() => { P.tick = 0; if (P.isPlaying) { P.isPlaying = false; P.activeAt = Date.now(); queueStatePush(); } updatePlayIcons(); savePlayer(); }));
   el.addEventListener('waiting', mine(() => {
