@@ -3398,7 +3398,7 @@ function trackMenu(e, id, { player = false } = {}) {
     ['Play next', () => { insertNext([id]); toast('Plays next'); }],
     ['Add to queue', () => { addQueue([id]); toast('Added to queue'); }],
     ['Add to playlist…', () => addToPlaylistSheet([id])],
-    ['Song radio', () => radio(id)],
+    ...(isSong(t) ? [['Make a mix from this song', () => songMix(t)], ['Song radio', () => radio(id)]] : []),
     ...(isSong(t) ? flowFeedbackMenu(t) : []),
     null,
     ['Go to artist', () => go('artist/' + mainArtist(t.artist))],
@@ -3413,6 +3413,23 @@ function trackMenu(e, id, { player = false } = {}) {
 function insertNext(ids) { if (!current()) return playList(ids); P.queue.splice(P.idx + 1, 0, ...ids); ids.forEach(id => P.autoAdded.delete(id)); savePlayer(); P.preloadFor = null; if (P.panel === 'queue') renderQueue(); }
 function addQueue(ids) { if (!current()) return playList(ids); const fa = P.queue.findIndex((id, i) => i > P.idx && P.autoAdded.has(id)); P.queue.splice(fa < 0 ? P.queue.length : fa, 0, ...ids); P.preloadFor = null; savePlayer(); if (P.panel === 'queue') renderQueue(); }
 function radio(id) { const t = T(id); if (!t) return; P.shuffle = false; playList([id, ...similar(t, 20)], 0, { context: `${t.title} Radio`, mode: 'radio', seed: id }); toast(`${t.title} Radio · from your library`); }
+function songMix(seed) {
+  const tracks = [seed, ...similar(seed, 20).map(T).filter(isSong)];
+  if (tracks.length < 2) return toast('Add more songs to your library to make a mix');
+  const name = `${seed.title} Mix`;
+  const ids = tracks.map(t => t.id);
+  sheet(`<h2>${esc(name)}</h2><div class="actions">
+    <button class="btn primary" id="mix-play">Play mix</button>
+    <button class="btn ghost" id="mix-save">Save as playlist</button>
+  </div>${trackRows(tracks, { cols: [], header: false, context: name })}`, el => {
+    el.querySelector('#mix-play').onclick = () => {
+      closeSheet();
+      P.shuffle = false;
+      playList(ids, 0, { context: name });
+    };
+    el.querySelector('#mix-save').onclick = () => newPlaylist(ids, name);
+  });
+}
 function flowOptions() {
   sheet(`<h2>FOF Flow</h2><div class="settings-group">${Object.entries(FLOW_STYLES).map(([key, label]) =>
     `<button class="set-row" data-action="flow-start" data-id="${key}"><span class="lbl"><b>${label}</b></span>${icon('play')}</button>`).join('')}</div>`);
@@ -3485,8 +3502,8 @@ function addSongsSheet(pid) {
   obs.observe($('#sheet-root'), { childList: true });
 }
 async function removeFromPlaylist(pid, id) { const p = S.playlists.get(pid); const i = p.tracks.indexOf(id); p.tracks = p.tracks.filter(x => x !== id); p.removed = [...new Set([...(p.removed || []), id])]; await savePlaylist(p); render(); toast('Removed from playlist', ['Undo', async () => { p.tracks.splice(i, 0, id); p.removed = (p.removed || []).filter(x => x !== id); await savePlaylist(p); render(); }]); }
-function newPlaylist(ids = []) {
-  sheet(`<h2>New playlist</h2><input class="input full" id="pl-name" placeholder="Playlist name"><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pl-create">Create</button></div>`, el => {
+function newPlaylist(ids = [], name = '') {
+  sheet(`<h2>New playlist</h2><input class="input full" id="pl-name" placeholder="Playlist name" value="${esc(name)}"><div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pl-create">Create</button></div>`, el => {
     const go_ = async () => { const name = el.querySelector('#pl-name').value.trim(); if (!name) return; const p = { id: uid(), name, tracks: ids, createdAt: Date.now() }; await savePlaylist(p); closeSheet(); go('playlist/' + p.id); };
     el.querySelector('#pl-create').onclick = go_; el.querySelector('#pl-name').onkeydown = e => { if (e.key === 'Enter') go_(); };
   });
