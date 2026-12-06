@@ -1445,6 +1445,7 @@ const songHours = ts => { const m = Math.round(ts.reduce((a, t) => a + (t.durati
 VIEWS.songs = () => {
   const all = visible();
   if (!all.length) return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div></div>${checkAuthPending || checkPulls ? '' : librarySyncStatus() + emptyLib()}`;
+  const duplicates = duplicateGroups().length;
   const cats = [...new Set(all.map(t => t.category))];
   const [cat, filter] = [cats.includes(S.param) ? S.param : '', S.songFilter || ''];
   let list = all.filter(t => !cat || t.category === cat);
@@ -1458,6 +1459,7 @@ VIEWS.songs = () => {
     <div class="row-actions desk-only"><button class="btn primary" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn tinted" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div></div>
     <div class="big-btns"><button class="btn" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div>
     ${librarySyncStatus({ quiet: true })}
+    ${duplicates ? `<div class="row-actions"><a class="btn small ghost" href="#/duplicates">Review ${duplicates} duplicate ${duplicates === 1 ? 'group' : 'groups'}</a></div>` : ''}
     <div class="songs-bar" id="songs-bar"><div class="sb-title">Songs</div>
       ${cats.length > 1 ? `<div class="sseg" role="tablist"><span class="sseg-thumb"></span>${['', ...cats].map(c => `<button role="tab" aria-selected="${c === cat}" class="${c === cat ? 'on' : ''}" data-href="songs${c ? '/' + esc(c) : ''}">${esc(c ? CAT_SHORT[c] || c : 'All')}</button>`).join('')}</div>` : ''}
       <div class="sb-right"><div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="song-filter" placeholder="Search songs" value="${esc(filter)}" autocomplete="off"></div>
@@ -1829,6 +1831,20 @@ async function setGenre(id, g) {
 /* =====================================================================
    Duplicates
    ===================================================================== */
+// Preserve edition labels such as (Live), (Remix), and (Acoustic).
+const recordingText = value => String(value || '').normalize('NFKD').toLowerCase()
+  .replace(/\p{M}/gu, '').replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function recordingKey(t) {
+  const title = recordingText(t.title?.replace(/\s*[([](?:feat\.?|ft\.?|featuring)\s+[^)\]]+[)\]]/gi, ''));
+  const artist = recordingText(t.artist);
+  return t.category === 'Music' && title && artist && artist !== 'unknown artist' &&
+    artist !== 'various artists' && !meta.isUnresolvedTitle(t.title) ? JSON.stringify([artist, title]) : '';
+}
+function sameRecording(a, b) {
+  const key = recordingKey(a);
+  return key && key === recordingKey(b) && Number.isFinite(a.duration) && Number.isFinite(b.duration) &&
+    a.duration > 0 && b.duration > 0 && Math.abs(a.duration - b.duration) <= 1;
+}
 function duplicateGroups() {
   const m = new Map();
   for (const t of S.tracks.values()) { const k = meta.dupKey(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); }
@@ -1843,9 +1859,9 @@ function duplicateGroups() {
 }
 VIEWS.duplicates = () => {
   const gs = duplicateGroups();
-  return `${back()}<div class="page-head"><div><div class="eyebrow">Library</div><h1>Possible duplicates</h1><div class="lede">Songs with the same title and artist and nearly the same length. Nothing is removed unless you choose to, and files on your computer are never touched.</div></div></div>
-    ${gs.length ? gs.map(([k, ts]) => `<section class="panel dup">${ts.map(t => `<div class="dup-row"><img src="${artOf(t)}" alt=""><div class="ellipsis"><b>${esc(t.title)}</b><span class="muted ellipsis">${esc(t.artist)} · ${fmt(t.duration)} · ${t.size ? bytes(t.size) : ''} · ${t.plays || 0} plays${t.liked ? ' · liked' : ''}</span><span class="dim ellipsis">${esc(t.file || '')}</span></div>
-      <button class="btn small" data-action="play-one" data-id="${t.id}"><svg><use href="#i-play"/></svg></button><button class="btn small ghost" data-action="dup-remove" data-id="${t.id}">Remove this copy</button></div>`).join('')}
+  return `${back()}<div class="page-head"><div><div class="eyebrow">Library</div><h1>Possible duplicates</h1><div class="lede">Compare copies before removing one. Check the title, artist, album, and length, then play both if you are unsure.</div></div></div>
+    ${gs.length ? gs.map(([k, ts]) => `<section class="panel dup">${ts.map(t => `<div class="dup-row"><img src="${artOf(t)}" alt=""><div class="ellipsis"><b>${esc(t.title)}</b><span class="muted ellipsis">${esc(t.artist)}${t.album ? ' · ' + esc(t.album) : ''} · ${t.duration ? fmt(t.duration) : 'Length unknown'} · ${t.size ? bytes(t.size) : ''} · ${t.plays || 0} plays${t.liked ? ' · liked' : ''}</span><span class="dim ellipsis">${esc(t.file || '')}</span></div>
+      <button class="btn small" aria-label="Play this copy" data-action="play-one" data-id="${t.id}"><svg><use href="#i-play"/></svg></button><button class="btn small ghost" data-action="dup-remove" data-id="${t.id}">Remove this copy</button></div>`).join('')}
       <div class="row-actions"><button class="btn small ghost" data-action="dup-ignore" data-key="${esc(k)}">These are different songs</button></div></section>`).join('') : '<div class="empty-state small"><h2>No duplicates found</h2><p>Your library looks clean.</p></div>'}`;
 };
 
@@ -1918,11 +1934,15 @@ async function importFiles(files, { retry = false, background = false } = {}) {
   IMP.jobs.unshift(...jobs); IMP.cancel = false; IMP.running = true;
   if (S.route === 'import') render(); else if (background) toast(`Adding ${count(jobs.length)} from your folder…`);
   const queue = [...jobs];
-  const known = { hashes: new Set([...S.tracks.values()].map(t => t.hash).filter(Boolean)), keys: new Map([...S.tracks.values()].map(t => [meta.dupKey(t), t])) };
+  if (S.user && navigator.onLine && (!S.lastDown || Date.now() - S.lastDown > 30000)) await within(syncDown(), 10000, false);
   await Promise.all(Array.from({ length: IS_IOS ? 3 : 6 }, async () => {
     while (queue.length && !IMP.cancel) {
       const j = queue.shift();
-      try { const r = await Promise.race([importOne(j, known), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 5 * 60 * 1000))]); if (r === 'skip') IMP.skipped++; else { IMP.added++; if (r === 'maybe') IMP.maybeDup++; } }
+      try {
+        const r = await importOne(j);
+        if (r === 'skip') IMP.skipped++;
+        else { IMP.added++; if (r === 'maybe') IMP.maybeDup++; }
+      }
       catch (e) {
         console.error(e); IMP.failed++; j.state = 'error';
         j.status = isQuotaError(e) ? 'Out of space' : e.message === 'unplayable' ? 'Can’t play this format' : e.message === 'empty' ? 'Empty or broken file' : e.message === 'slow' ? 'Took too long · will try again' : 'Couldn’t read this file';
@@ -1942,16 +1962,47 @@ async function importFiles(files, { retry = false, background = false } = {}) {
   queueStatePush();
   setTimeout(autoUpload, 3000);
 }
-async function importOne(j, known) {
+function skipImport(j, track) {
+  j.duplicateOf = track;
+  Object.assign(j, { state: 'skip', status: 'Already here', title: track.title, artist: track.artist, art: artOf(track) });
+  updateImportRow(j);
+  return 'skip';
+}
+let importWrite = Promise.resolve();
+function saveImportedTrack(t, legacyId, f, artBlob) {
+  const save = async () => {
+    const tracks = new Map(await db.all('tracks'));
+    for (const [id, track] of S.tracks) if (!tracks.has(id)) tracks.set(id, track);
+    const key = meta.dupKey(t);
+    const ignored = S.dupIgnore.includes(key);
+    let possible;
+    for (const other of tracks.values()) {
+      if (other.id === t.id || other.hash === t.hash || other.id === legacyId ||
+          (!ignored && sameRecording(t, other))) return other;
+      if (!ignored && !possible && other.category === t.category && meta.dupKey(other) === key &&
+          t.duration > 0 && other.duration > 0 && Math.abs(t.duration - other.duration) <= 3) possible = other;
+    }
+    if (possible) t.maybeDupOf = possible.id;
+    await db.put('audio', t.id, f);
+    await setArt(t, artBlob);
+    try { await saveTrack(t, { sync: false }); }
+    catch (e) {
+      if (T(t.id) === t) S.tracks.delete(t.id);
+      throw e;
+    }
+    return null;
+  };
+  const task = importWrite.then(() => navigator.locks ? navigator.locks.request('fof-import-track', save) : save());
+  importWrite = task.catch(() => {});
+  return task;
+}
+async function importOne(j) {
   const f = j.file;
   j.status = 'Reading'; updateImportRow(j);
   if (f.size < 20000) throw new Error('empty');
   const [hash, legacyId] = await Promise.all([meta.fingerprint(f), meta.trackId(f)]);
-  if (known.hashes.has(hash) || S.tracks.has(hash) || S.tracks.has(legacyId)) {
-    const t = T(hash) || T(legacyId) || [...S.tracks.values()].find(x => x.hash === hash);
-    Object.assign(j, { state: 'skip', status: 'Already here', title: t?.title, artist: t?.artist, art: t ? artOf(t) : null }); updateImportRow(j); return 'skip';
-  }
-  known.hashes.add(hash);
+  const exact = T(hash) || T(legacyId) || [...S.tracks.values()].find(t => t.hash === hash);
+  if (exact) return skipImport(j, exact);
   const tags = await meta.readTags(f);
   const names = applyFixes(meta.cleanNames(tags, f.name, knownArtists(), S.channels), { file: f.name, title: tags.title, hash });
   const reliable = meta.isReliable(tags) || !!names.fixed;
@@ -1983,12 +2034,8 @@ async function importOne(j, known) {
   }
   if (!artBlob) { artBlob = await meta.makeCover(t.title, t.artist, t.category); t.designedCover = true; }
   t.category = meta.categorize(t);
-  const dupOf = known.keys.get(meta.dupKey(t));
-  if (dupOf && Math.abs((dupOf.duration || 0) - t.duration) <= 3) t.maybeDupOf = dupOf.id;
-  known.keys.set(meta.dupKey(t), t);
-  await db.put('audio', t.id, f);
-  await setArt(t, artBlob);
-  await saveTrack(t, { sync: false });
+  const existing = await saveImportedTrack(t, legacyId, f, artBlob);
+  if (existing) return skipImport(j, existing);
   j.trackId = t.id;
   if (t.narrator) await replaceOlderReading(t);
   Object.assign(j, { title: t.title, artist: t.artist, art: artOf(t) });
@@ -6934,7 +6981,7 @@ async function pullIncoming() {
     if (!got.length) return;
     await importFiles(got.map(g => g[1]), { background: true });
     // clear what made it into the library (or was already there); anything that broke stays for next time
-    const ok = new Set(IMP.jobs.filter(j => (j.state === 'done' && !/upload later|^Added$/.test(j.status)) || (j.state === 'skip' && j.status === 'Already here')).map(j => j.file));
+    const ok = new Set(IMP.jobs.filter(j => (j.state === 'done' && !/upload later|^Added$/.test(j.status)) || (j.state === 'skip' && (j.duplicateOf?.cloud || T(j.duplicateOf?.id)?.cloud))).map(j => j.file));
     await cloud.incomingDone(got.filter(g => ok.has(g[1])).map(g => g[0].path));
   } catch (e) { console.warn('incoming songs', e); } finally { pullingIncoming = false; }
 }
