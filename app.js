@@ -806,6 +806,7 @@ function afterRender() {
   $$('[data-sortable]').forEach(el => makeSortable(el, el.dataset.sortable));
   mountVisible();
   markPlaying();
+  songsChrome();
 }
 
 /* =====================================================================
@@ -815,14 +816,14 @@ const COLW = { album: 'minmax(0,1fr)', added: '110px', plays: '64px', last: '110
 const COLNAME = { album: 'Album', added: 'Added', plays: 'Plays', last: 'Last played' };
 let listN = 0;
 function listKey(ids, context) { const k = 'l' + (listN++); S.lists[k] = ids; ids.context = context; return k; }
-function gridFor(opts) { return `${opts.sortable ? '28px ' : ''}32px 44px minmax(0,1.4fr) ${opts.cols.map(c => COLW[c]).join(' ')} 36px 56px 36px`; }
+function gridFor(opts) { return `${opts.sortable ? '28px ' : ''}${opts.clean ? '' : '32px '}44px minmax(0,1.4fr) ${opts.cols.map(c => COLW[c]).join(' ')} 36px 56px 36px`; }
 function rowHtml(t, i, key, opts) {
-  return `<div class="track${opts.sortable ? " has-handle" : ""}" data-id="${t.id}" data-list="${key}" data-i="${i}" style="grid-template-columns:${gridFor(opts)}">
+  return `<div class="track${opts.sortable ? " has-handle" : ""}${opts.clean ? ' clean' : ''}" data-id="${t.id}" data-list="${key}" data-i="${i}" style="grid-template-columns:${gridFor(opts)}">
     ${opts.sortable ? '<div class="handle" title="Drag to reorder"><svg><use href="#i-grip"/></svg></div>' : ''}
-    <div class="num"><span class="n">${i + 1}</span><span class="eq"><i></i><i></i><i></i></span><svg class="hover-icon"><use href="#i-play"/></svg></div>
-    <div class="th"><img loading="lazy" decoding="async" src="${artOf(t)}" alt=""></div>
+    ${opts.clean ? '' : `<div class="num"><span class="n">${i + 1}</span><span class="eq"><i></i><i></i><i></i></span><svg class="hover-icon"><use href="#i-play"/></svg></div>`}
+    <div class="th"><img loading="lazy" decoding="async" src="${artOf(t)}" alt="">${opts.clean ? '<span class="th-ov"><span class="eq"><i></i><i></i><i></i></span><svg class="hover-icon"><use href="#i-play"/></svg></span>' : ''}</div>
     <div class="tmain"><div class="tt ellipsis">${esc(t.title)}${t.explicit ? '<span class="explicit">E</span>' : ''}${t.downloaded ? '<svg class="saved-mark" aria-label="On this device"><use href="#i-saved"/></svg>' : ''}</div><div class="ta ellipsis">${artistCredits(t.artist).map(name => `<a href="#/artist/${encodeURIComponent(name)}">${esc(name)}</a>`).join(', ')}</div></div>
-    ${opts.cols.map(c => c === 'album' ? `<div class="tc ellipsis">${t.album ? `<a href="#/album/${encodeURIComponent(t.album + '\u0001' + albumArtist(t))}">${esc(t.album)}</a>` : `<span class="dim">${esc(t.category === 'Music' ? '' : t.category)}</span>`}</div>`
+    ${opts.cols.map(c => c === 'album' ? `<div class="tc ellipsis">${t.album ? `<a href="#/album/${encodeURIComponent(t.album + '\u0001' + albumArtist(t))}">${esc(t.album)}</a>` : `<span class="dim">${esc(t.category === 'Music' ? (opts.clean ? 'Single' : '') : t.category)}</span>`}</div>`
       : c === 'added' ? `<div class="tc">${ago(t.addedAt)}</div>` : c === 'plays' ? `<div class="tc num-r">${t.plays || 0}</div>` : `<div class="tc">${ago(t.lastPlayed)}</div>`).join('')}
     <button class="icon-btn like-btn ${t.liked ? 'on' : ''}" data-action="like" data-id="${t.id}" aria-label="Like"><svg><use href="#i-heart"/></svg></button>
     <div class="td">${fmt(t.duration)}</div>
@@ -1439,8 +1440,11 @@ const SORTS = {
   last: (a, b) => (a.lastPlayed || 0) - (b.lastPlayed || 0), time: (a, b) => (a.duration || 0) - (b.duration || 0),
 };
 function sorted(ts, key, dir) { const f = SORTS[key] || SORTS.added; return [...ts].sort((a, b) => f(a, b) * dir); }
+const CAT_SHORT = { 'Quran & Recitation': 'Quran', 'Talks & Lectures': 'Talks' };
+const songHours = ts => { const m = Math.round(ts.reduce((a, t) => a + (t.duration || 0), 0) / 60); return m >= 90 ? `${Math.round(m / 60)} hours` : m >= 60 ? '1 hour' : `${m} min`; };
 VIEWS.songs = () => {
-  const all = visible(); if (!all.length) return `<div class="page-head"><h1>Songs</h1></div>${librarySyncStatus()}${emptyLib()}`;
+  const all = visible();
+  if (!all.length) return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div></div>${checkAuthPending || checkPulls ? '' : librarySyncStatus() + emptyLib()}`;
   const cats = [...new Set(all.map(t => t.category))];
   const [cat, filter] = [cats.includes(S.param) ? S.param : '', S.songFilter || ''];
   let list = all.filter(t => !cat || t.category === cat);
@@ -1448,22 +1452,38 @@ VIEWS.songs = () => {
   list = sorted(list, S.settings.songSort, S.settings.songDir);
   const k = listKey(list.map(t => t.id), cat || 'Songs');
   const sk = S.settings.songSort || 'added', az = sk === 'title' || sk === 'artist';
-  const reviewCount = reviewList().length;
   const letters = az ? [...new Set(list.map(t => azLetter(sk === 'artist' ? t.artist : t.title)))] : [];
-  return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div><div class="row-actions desk-only"><button class="btn primary" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div></div>
+  const sortLabel = (SONG_SORTS.find(x => x[0] === sk) || SONG_SORTS[0])[1];
+  return `<div class="songs-page"><div class="page-head songs-head"><div><div class="eyebrow">Library</div><h1>Songs</h1><div class="songs-sub">${list.length.toLocaleString()} song${list.length === 1 ? '' : 's'} · ${songHours(list)}</div></div>
+    <div class="row-actions desk-only"><button class="btn primary" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn tinted" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div></div>
     <div class="big-btns"><button class="btn" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button><button class="btn" data-play-list="${k}" data-shuffle="1"><svg><use href="#i-shuffle"/></svg>Shuffle</button></div>
-    <div class="song-tools"><div class="chips sort-chips">${SONG_SORTS.map(([key, l]) => `<button class="chip ${key === sk ? 'on' : ''}" data-action="song-sort" data-id="${key}">${l}</button>`).join('')}</div>
-      <div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="song-filter" placeholder="Filter songs" value="${esc(filter)}"></div></div>
-    ${cats.length > 1 ? `<div class="chips cat-chips">${['', ...cats].map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-href="songs${c ? '/' + esc(c) : ''}">${esc(c || 'All')}</button>`).join('')}</div>` : ''}
-    ${librarySyncStatus()}
-    <div class="chips"><a class="chip" href="#/imports">Recent imports</a>
-    ${reviewCount ? `<a class="chip" href="#/review">Check track details (${reviewCount})</a>` : ''}</div>
-    <div class="list-meta muted">${count(list.length)} · ${total(list)}</div>
+    ${librarySyncStatus({ quiet: true })}
+    <div class="songs-bar" id="songs-bar"><div class="sb-title">Songs</div>
+      ${cats.length > 1 ? `<div class="sseg" role="tablist"><span class="sseg-thumb"></span>${['', ...cats].map(c => `<button role="tab" aria-selected="${c === cat}" class="${c === cat ? 'on' : ''}" data-href="songs${c ? '/' + esc(c) : ''}">${esc(c ? CAT_SHORT[c] || c : 'All')}</button>`).join('')}</div>` : ''}
+      <div class="sb-right"><div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="song-filter" placeholder="Search songs" value="${esc(filter)}" autocomplete="off"></div>
+        <button class="sort-btn" data-action="song-sort-menu" aria-label="Sort songs">${sortLabel}<svg><use href="#i-down"/></svg></button>
+        <button class="btn primary small sb-play" data-play-list="${k}" data-i="0"><svg><use href="#i-play"/></svg>Play</button></div></div>
     ${letters.length > 3 ? `<nav class="az-bar" aria-label="Jump to letter">${AZ.map(l => `<button data-action="az" data-id="${l}" class="${letters.includes(l) ? '' : 'off'}">${l}</button>`).join('')}</nav>` : ''}
-    ${trackRows(list, { key: k, context: cat || 'Songs', cols: ['album', ...(list.some(t => Date.now() - (t.addedAt || 0) > DAY) ? ['added'] : [])], sortKey: S.settings.songSort, sortDir: S.settings.songDir, sortScope: 'songs' })}`;
+    ${list.length ? trackRows(list, { key: k, context: cat || 'Songs', cols: ['album'], header: false, clean: true }) : `<p class="muted songs-none">No songs match “${esc(filter)}”.</p>`}</div>`;
 };
-function librarySyncStatus({ showLast = false } = {}) {
+/** Songs page: the toolbar turns to glass once it reaches the top, and the All/Music/Quran/Talks highlight slides between choices. */
+let segPrev = null;
+function songsChrome() {
+  const bar = $('#songs-bar'); if (!bar) { segPrev = null; return; }
+  stickBar();
+  const seg = bar.querySelector('.sseg'), th = seg?.querySelector('.sseg-thumb'), on = seg?.querySelector('.on'); if (!th || !on) return;
+  const to = { x: on.offsetLeft, w: on.offsetWidth };
+  if (segPrev && (segPrev.x !== to.x || segPrev.w !== to.w)) {
+    th.style.transition = 'none'; th.style.transform = `translateX(${segPrev.x}px)`; th.style.width = segPrev.w + 'px'; th.offsetWidth;
+    th.style.transition = '';
+  }
+  th.style.transform = `translateX(${to.x}px)`; th.style.width = to.w + 'px'; segPrev = to;
+}
+function stickBar() { const bar = $('#songs-bar'); if (bar) bar.classList.toggle('stuck', $('#main').scrollTop > 8 && bar.getBoundingClientRect().top <= $('#main').getBoundingClientRect().top + parseFloat(getComputedStyle(bar).top || 0) + 1); }
+$('#main').addEventListener('scroll', stickBar, { passive: true });
+function librarySyncStatus({ showLast = false, quiet = false } = {}) {
   if (!cloud.cloudConfigured()) return '';
+  if (quiet && (checkAuthPending || checkPulls)) return '';
   const state = checkAuthPending ? 'Checking your account…'
     : !S.user ? 'Sign in to receive new songs'
     : !navigator.onLine ? 'Offline · sync will resume when you reconnect'
@@ -1494,7 +1514,7 @@ VIEWS.imports = () => {
         ${pending && S.user && navigator.onLine && !uploadingTracks.has(t.id) ? `<button class="btn small ghost" data-action="retry-import-upload" data-id="${esc(t.id)}">${t.uploadFailed || missing ? 'Retry' : 'Upload'}</button>` : ''}</div></div>`;
     }).join('')}</div>${!recent.length && !active.length ? '<p class="muted">New imports will appear here.</p>' : ''}`;
 };
-const SONG_SORTS = [['added', 'Recently Added'], ['title', 'A–Z'], ['artist', 'Artist'], ['plays', 'Most Played']];
+const SONG_SORTS = [['added', 'Recently added'], ['title', 'Title'], ['artist', 'Artist'], ['plays', 'Most played']];
 const AZ = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '#'];
 const azLetter = s => { const c = fold(String(s || '').replace(/^(the|a)\s+/i, '')).charAt(0).toUpperCase(); return c >= 'A' && c <= 'Z' ? c : '#'; };
 /** Jump the open list to the first item starting with a letter (songs, artists or albums). */
@@ -3977,6 +3997,7 @@ document.addEventListener('click', async e => {
       case 'imp-cancel': IMP.cancel = true; return toast('Stopping after the songs in progress…');
       case 'imp-retry': return importFiles(IMP.jobs.filter(j => j.state === 'error').map(j => j.file), { retry: true });
       case 'imp-clear': IMP.jobs = []; return render();
+      case 'song-sort-menu': { const cur = S.settings.songSort || 'added'; return menu(e, [...SONG_SORTS.map(([key, l]) => [l, async () => { S.settings.songSort = key; S.settings.songDir = ['title', 'artist', 'album'].includes(key) ? 1 : -1; await saveSettings(); render(); }, key === cur ? 'on' : '']), null, ['Recent imports', () => go('imports')]]); }
       case 'song-sort': S.settings.songSort = id; S.settings.songDir = ['title', 'artist', 'album'].includes(id) ? 1 : -1; await saveSettings(); return render();
       case 'az': return azJump(id);
       case 'album-sort': S.settings.albumSort = id; await saveSettings(); return render();
@@ -4117,6 +4138,7 @@ document.addEventListener('change', async e => {
 let navIdx = -1;
 document.addEventListener('keydown', e => {
   const tgt = e.target;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && $('#song-filter')) { e.preventDefault(); const f = $('#song-filter'); f.focus(); f.select(); return; }
   if (tgt.id === 'search-input') {
     const items = $$('#view .sr-item, #view .tracks .track, #view .card');
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
