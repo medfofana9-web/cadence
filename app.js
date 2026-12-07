@@ -199,8 +199,13 @@ function friendlyError(err, fallback = 'Something went wrong. Try again.') {
   if (/password/i.test(m) && /least|short|weak/i.test(m)) return 'Use a longer password (6+ characters)';
   return m && m.length < 90 && !/^[A-Z_]+$/.test(m) ? m : fallback;
 }
-let syncRetryT;
-function syncFailed(e) { console.warn('sync', e); clearTimeout(syncRetryT); syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 120000); if (Date.now() - syncWarned > 60000) { syncWarned = Date.now(); const msg = navigator.onLine ? 'Couldn’t sync just now. Changes are saved here and will sync later.' : 'You’re offline. Changes are saved on this device.'; if (navigator.onLine) problems.report('shown', 'Fof Music showed: ' + msg, `${e?.name || ''} ${e?.code || ''} ${e?.message || e}\n${e?.stack || ''}`); toast(msg); } }
+let syncRetryT, netBlipAt = 0;
+function syncFailed(e) {
+  console.warn('sync', e); clearTimeout(syncRetryT);
+  // "Failed to fetch" while the device says it's online is nearly always the network still waking up (Mac out of sleep,
+  // phone back from the background): try again in 15 s and only warn if that fails too.
+  if (navigator.onLine && /failed to fetch|load failed|networkerror|network connection was lost/i.test(String(e?.message || e)) && Date.now() - netBlipAt > 5 * 60000) { netBlipAt = Date.now(); syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 15000); return; }
+  syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 120000); if (Date.now() - syncWarned > 60000) { syncWarned = Date.now(); const msg = navigator.onLine ? 'Couldn’t sync just now. Changes are saved here and will sync later.' : 'You’re offline. Changes are saved on this device.'; if (navigator.onLine) problems.report('shown', 'Fof Music showed: ' + msg, `${e?.name || ''} ${e?.code || ''} ${e?.message || e}\n${e?.stack || ''}`); toast(msg); } }
 
 /* listening state that follows you between devices */
 const DEV = (() => {
