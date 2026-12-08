@@ -42,6 +42,7 @@ class FofViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(FofNativePlugin())
         bridge?.registerPluginInstance(FofPlayerPlugin())
+        bridge?.registerPluginInstance(FofSleepPlugin())
     }
 
     override func viewDidLoad() {

@@ -779,6 +779,8 @@ function route(ev) {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'home';
   if (h === 'drive' && ev?.oldURL && !ev.oldURL.includes('#/drive')) S.driveFrom = decodeURIComponent(ev.oldURL.split('#/')[1] || 'home');
   document.documentElement.classList.toggle('drive-on', h === 'drive');
+  document.documentElement.classList.toggle('sleep-on', h === 'sleep');
+  if (h !== 'sleep' && document.documentElement.classList.contains('sleep-dim')) window.dispatchEvent(new Event('fof-sleep-leave'));
   const i = h.indexOf('/');
   S.route = i < 0 ? h : h.slice(0, i);
   S.param = i < 0 ? '' : h.slice(i + 1);
@@ -1245,7 +1247,7 @@ function firstName() { const n = S.settings.name || S.user?.user_metadata?.full_
 function homeHead(f) {
   const nm = firstName(), day = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   return `<div class="page-head home-head"><div><div class="home-date">${esc(day)}</div><h1>${greeting()}${nm ? ', ' + esc(nm) : ''}</h1></div>
-    <div class="home-acts"><a class="btn drive-btn" href="#/drive" aria-label="Drive mode"><svg><use href="#i-car"/></svg><span>Drive</span></a></div></div>
+    <div class="home-acts"><a class="btn drive-btn" href="#/sleep" aria-label="Sleep"><svg><use href="#i-moon"/></svg><span>Sleep</span></a><a class="btn drive-btn" href="#/drive" aria-label="Drive mode"><svg><use href="#i-car"/></svg><span>Drive</span></a></div></div>
   <div class="chips home-chips" role="tablist"><button class="chip flow-chip" data-action="flow-options" aria-label="Choose a FOF Flow mix">${icon('play')}Flow</button>${HOME_F.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" role="tab" aria-selected="${f === k}" data-action="home-f" data-id="${k}">${l}</button>`).join('')}</div>`;
 }
 function flowCard(seed) {
@@ -5422,7 +5424,7 @@ function quranReader(n) {
   const page = S.settings.qView === 'page';
   const bism = n !== 1 && n !== 9 ? '<div class="q-bism" dir="rtl" lang="ar">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</div>' : '';
   const head = `<div class="qr-head"><div class="qr-head-ar" dir="rtl" lang="ar">${esc(surahName(s))}</div><h1>${esc(s.englishName)}</h1><div class="muted">${esc(s.englishNameTranslation)} · ${s.numberOfAyahs} verses · ${esc(r.name)}</div>
-    <div class="pod-head-actions"><button class="btn primary" data-action="q-play" data-id="${n}:1">${icon('play')}Play</button><button class="btn" data-action="q-mem" data-id="${n}">${icon('repeat')}Memorize</button><a class="btn" href="#/tafsir/${n}">${icon('podcast')}Tafsir</a></div>
+    <div class="pod-head-actions"><button class="btn primary" data-action="q-play" data-id="${n}:1">${icon('play')}Play</button><button class="btn" data-action="q-mem" data-id="${n}">${icon('repeat')}Memorize</button><a class="btn" href="#/tafsir/${n}">${icon('podcast')}Tafsir</a><button class="btn${S.settings.quranRain ? ' on' : ''}" data-action="q-rain" aria-pressed="${!!S.settings.quranRain}">${icon('moon')}Rain underneath</button></div>
     <div class="seg q-view">${[['verse', 'Verses'], ['page', 'Pages']].map(([k, l]) => `<button class="${(page ? 'page' : 'verse') === k ? 'on' : ''}" data-action="q-view" data-id="${k}">${l}</button>`).join('')}</div>
     ${r.kind === 'surah' && !r.follows ? `<p class="muted q-note">${esc(r.name)} plays the whole surah, so verses don’t light up as he recites.</p>` : ''}${quran.has(r, n) ? '' : `<p class="muted q-note">${esc(r.name)} hasn’t recorded this surah. Pick another reciter to listen.</p>`}</div>`;
   if (!ayahs) return `${back()}${head}<div class="pod-loading">Loading…</div>`;
@@ -7086,4 +7088,303 @@ if (DESK) {
   const tell2 = () => { const t = current(); DESK.state({ title: t?.title || '', artist: t?.artist || '', playing: !engine.el.paused }); };
   engine.el.addEventListener('play', tell2); engine.el.addEventListener('pause', tell2); engine.el.addEventListener('loadedmetadata', tell2);
   setInterval(tell2, 5000);
+}
+
+/* =====================================================================
+   Sleep: rain all night, an optional recitation first, and (on iPhone) a recording of the night
+   ===================================================================== */
+const SLP = window.Capacitor?.isPluginAvailable?.('FofSleep') ? window.Capacitor.registerPlugin('FofSleep') : null;
+const SL = { sounds: null, nights: null, status: null, clip: null, playingClip: '', dimT: 0, dimmed: false, web: null, under: null, preview: null, busy: false, loadedAt: 0, err: '' };
+const SL_UNTIL = [['wake', 'All night'], ['30', '30 min'], ['60', '1 hour'], ['120', '2 hours']];
+const SL_TINT = { 'soft-rain': ['#1b2b3b', '#2b4660'], 'rain-roof': ['#232a31', '#3a4652'], 'rain-drips': ['#18292a', '#2a4644'], 'thunder': ['#221f30', '#3b3554'] };
+const slSet = () => ({ sound: 'soft-rain', wind: false, under: false, until: 'wake', record: true, wake: '06:15', vol: 0.6, ...(S.settings.sleep || {}) });
+const slSave = patch => { S.settings.sleep = { ...slSet(), ...patch }; saveSettings(); };
+const slUrl = f => new URL(f, location.href).href;
+const slFmtDur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`; };
+const slTime = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+function slWakeAt() { const [h, m] = slSet().wake.split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0); if (d - Date.now() < 30 * 60000) d.setDate(d.getDate() + 1); return +d; }
+async function slSounds() {
+  if (!SL.sounds) { try { SL.sounds = await (await fetch(slUrl('sounds/sounds.json'))).json(); } catch { SL.sounds = []; } }
+  return SL.sounds;
+}
+function slWindUrl() {
+  const r = rec();
+  if (r.kind === 'surah' && quran.has(r, 67)) return quran.surahUrl(r, 67);
+  const alt = (QR.recs || []).find(x => x.kind === 'surah' && /afasy/i.test(x.name) && quran.has(x, 67));
+  return alt ? quran.surahUrl(alt, 67) : 'https://server8.mp3quran.net/afs/067.mp3';
+}
+
+/* ---- the nights (kept in your cloud storage, so the Mac shows the same report) ---- */
+async function slIndex() {
+  try { const u = await cloud.fileUrl('sleep/index.json', true, { refresh: true }); if (!u) return null; const r = await fetch(u, { cache: 'no-store' }); return r.ok ? await r.json() : { nights: [] }; } catch { return null; }
+}
+async function slWriteIndex(idx) { await cloud.uploadFile('sleep/index.json', new Blob([JSON.stringify(idx)], { type: 'application/json' })); }
+async function slLoad(force) {
+  if (!force && Date.now() - SL.loadedAt < 60000 && SL.nights) return;
+  SL.loadedAt = Date.now();
+  if (SLP) { try { SL.status = await SLP.status(); } catch {} await slSync().catch(() => {}); }
+  const idx = await slIndex();
+  if (idx) SL.nights = (idx.nights || []).sort((a, b) => b.start - a.start);
+  else if (!SL.nights) SL.nights = [];
+  if (S.route === 'sleep') render();
+}
+/** iPhone: send finished nights (clips + summary) to the cloud, then clear them off the phone. Old nights are cleared after 30 days. */
+async function slSync() {
+  if (!SLP || SL.syncing || !cloud.r2On() || !(await cloud.user())) return;
+  SL.syncing = true;
+  try {
+    const { nights = [] } = await SLP.nights();
+    const done = nights.filter(n => n.end && !n.active);
+    const idx = (await slIndex()) || { nights: [] };
+    let changed = false;
+    for (const n of done) {
+      for (const c of n.clips || []) {
+        const t = await cloud.r2Target(`sleep/${n.id}/${c.file}`);
+        await SLP.upload({ path: `${n.dir}/${c.file}`, url: t.url, token: t.token, type: 'audio/mp4' });
+      }
+      const { dir, active, ...keep } = n;
+      idx.nights = (idx.nights || []).filter(x => x.id !== n.id).concat(keep);
+      changed = true;
+    }
+    const cutoff = Date.now() - 30 * 864e5, old = [];
+    for (const n of idx.nights || []) {
+      if (n.start >= cutoff) continue;
+      const keepClips = (n.clips || []).filter(c => c.saved);
+      old.push(...(n.clips || []).filter(c => !c.saved).map(c => `sleep/${n.id}/${c.file}`));
+      if (keepClips.length !== (n.clips || []).length) { n.clips = keepClips; changed = true; }
+    }
+    if (old.length) await cloud.removeR2(old);
+    if (changed) { await slWriteIndex(idx); for (const n of done) await SLP.removeNight({ id: n.id }); }
+  } finally { SL.syncing = false; }
+}
+
+/* ---- rain on the web and Mac (the iPhone app plays it natively, so it keeps going when locked) ---- */
+function slWebRain(url, vol, fadeIn = 30) {
+  slWebStop(0);
+  const mk = () => { const a = new Audio(url); a.preload = 'auto'; a.volume = 0; return a; };
+  const w = { els: [mk(), mk()], cur: 0, vol, t: 0, fades: new Map() };
+  const fade = (a, to, secs) => {
+    clearInterval(w.fades.get(a)); const from = a.volume, n = Math.max(1, Math.round(secs * 10)); let i = 0;
+    w.fades.set(a, setInterval(() => { i++; a.volume = Math.min(1, Math.max(0, from + (to - from) * i / n)); if (i >= n) { clearInterval(w.fades.get(a)); if (to === 0) a.pause(); } }, 100));
+  };
+  const startAt = a => { if (a.duration > 120) a.currentTime = Math.random() * (a.duration - 90); };
+  const first = w.els[0];
+  first.addEventListener('loadedmetadata', () => { startAt(first); first.play().catch(() => {}); fade(first, vol, fadeIn); }, { once: true });
+  w.t = setInterval(() => {
+    const a = w.els[w.cur];
+    if (a.duration && a.duration - a.currentTime < 11 && !a.paused) {
+      const b = w.els[1 - w.cur]; startAt(b); b.play().catch(() => {}); fade(b, w.vol, 10); fade(a, 0, 10); w.cur = 1 - w.cur;
+    }
+  }, 500);
+  w.fade = fade; SL.web = w;
+}
+function slWebVol(v, secs = 0.4) { const w = SL.web; if (!w) return; w.vol = v; w.fade(w.els[w.cur], v, secs); }
+function slWebStop(secs = 3) {
+  const w = SL.web; if (!w) return; SL.web = null; clearInterval(w.t);
+  for (const a of w.els) { if (secs) w.fade(a, 0, secs); else { a.pause(); } }
+  setTimeout(() => w.els.forEach(a => { a.pause(); a.removeAttribute('src'); }), secs * 1000 + 300);
+}
+
+/* ---- starting and ending a night ---- */
+async function slStart() {
+  if (SL.busy) return; SL.busy = true; SL.err = '';
+  try {
+    const set = slSet(), sounds = await slSounds(), snd = sounds.find(s => s.id === set.sound) || sounds[0];
+    if (!snd) throw new Error('The rain sounds didn’t load. Check your connection.');
+    slPreviewStop();
+    if (!engine.el.paused) engine.el.pause();
+    const wakeAt = slWakeAt(), mins = +set.until || 0;
+    const stopRainAt = mins ? Date.now() + mins * 60000 + (set.wind ? 6 * 60000 : 0) : wakeAt;
+    if (SLP) {
+      let record = set.record;
+      if (record) { const p = await SLP.micPermission(); if (!p.granted) { record = false; toast('Microphone is off for Fof Music, so tonight won’t be recorded. Turn it on in Settings › Fof Music.'); } }
+      SLP.haptic().catch(() => {});
+      SL.status = await SLP.start({ url: slUrl(snd.file), sound: snd.id, title: snd.title, volume: set.vol, record, wakeAt, stopRainAt, fadeOutSeconds: mins ? 300 : 900,
+        windDownUrl: set.wind ? slWindUrl() : undefined, rainUnder: set.wind && set.under });
+      SL.status = await SLP.status();
+    } else {
+      SL.status = { active: true, web: true, sound: snd.id, start: Date.now(), wakeAt, stopRainAt, recording: false, clips: 0 };
+      const go2 = () => slWebRain(slUrl(snd.file), set.vol, 30);
+      if (set.wind) {
+        const w = new Audio(slWindUrl()); SL.wind = w; w.play().catch(() => {});
+        if (set.under) slWebRain(slUrl(snd.file), set.vol * 0.3, 6);
+        w.addEventListener('ended', () => { SL.wind = null; if (SL.web) slWebVol(set.vol, 20); else go2(); }, { once: true });
+      } else go2();
+      clearInterval(SL.webT);
+      SL.webT = setInterval(() => {
+        const s = SL.status; if (!s?.web) return clearInterval(SL.webT);
+        if (Date.now() >= s.stopRainAt - (mins ? 300 : 900) * 1000 && SL.web && !s.fading) { s.fading = true; slWebVol(0, mins ? 300 : 900); }
+        if (Date.now() >= s.wakeAt) slStop();
+      }, 5000);
+    }
+    slDimSoon();
+  } catch (e) { SL.err = e?.message || String(e); toast(SL.err); }
+  finally { SL.busy = false; render(); }
+}
+async function slStop() {
+  slUndim();
+  if (SLP && SL.status?.active && !SL.status.web) {
+    try { await SLP.stop(); } catch {}
+    SL.status = await SLP.status().catch(() => null);
+    toast('Good morning');
+    slLoad(true);
+  } else if (SL.status?.web) {
+    slWebStop(3); SL.wind?.pause(); SL.wind = null; clearInterval(SL.webT); SL.status = null;
+  }
+  render();
+}
+function slVol(v) {
+  slSave({ vol: v });
+  if (SLP && (SL.status?.active || SL.status?.rain)) SLP.setVolume({ volume: v }).catch(() => {});
+  else slWebVol(v);
+  if (SL.preview) SL.preview.volume = v;
+}
+
+/* ---- while you sleep: the screen goes almost black and stays that way until you touch it ---- */
+function slDimSoon() { clearTimeout(SL.dimT); SL.dimT = setTimeout(() => { if (S.route === 'sleep' && SL.status?.active) { SL.dimmed = true; document.documentElement.classList.add('sleep-dim'); SLP?.dim({ on: true }).catch(() => {}); } }, 45000); }
+function slUndim() { clearTimeout(SL.dimT); if (SL.dimmed) { SL.dimmed = false; document.documentElement.classList.remove('sleep-dim'); SLP?.dim({ on: false }).catch(() => {}); } }
+window.addEventListener('fof-sleep-leave', () => slUndim());
+document.addEventListener('pointerdown', () => { if (S.route === 'sleep' && SL.status?.active) { slUndim(); slDimSoon(); } }, true);
+setInterval(() => { const c = $('#sl-clock'); if (c) c.textContent = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, ''); const m = $('#sl-ampm'); if (m) m.textContent = new Date().getHours() < 12 ? 'AM' : 'PM'; }, 10000);
+
+/* ---- previews: tap a sound to hear it ---- */
+function slPreview(snd) {
+  slPreviewStop();
+  if (SL.status?.active) return;
+  const a = new Audio(slUrl(snd.file)); a.volume = slSet().vol; SL.preview = a;
+  a.addEventListener('loadedmetadata', () => { if (a.duration > 120) a.currentTime = Math.random() * (a.duration - 60); a.play().catch(() => {}); }, { once: true });
+  SL.previewT = setTimeout(() => { const v0 = a.volume; let i = 0; const f = setInterval(() => { a.volume = Math.max(0, v0 * (1 - ++i / 20)); if (i >= 20) { clearInterval(f); a.pause(); } }, 100); }, 7000);
+}
+function slPreviewStop() { clearTimeout(SL.previewT); if (SL.preview) { SL.preview.pause(); SL.preview = null; } }
+
+/* ---- clips ---- */
+async function slPlayClip(nid, file) {
+  const key = nid + '/' + file;
+  if (SL.clip && SL.playingClip === key) { SL.clip.pause(); SL.clip = null; SL.playingClip = ''; return render(); }
+  SL.clip?.pause();
+  const u = await cloud.fileUrl(`sleep/${key}`, true); if (!u) return toast('Couldn’t load that clip.');
+  const a = new Audio(u); SL.clip = a; SL.playingClip = key; a.play().catch(() => toast('Couldn’t play that clip.'));
+  a.addEventListener('ended', () => { if (SL.clip === a) { SL.clip = null; SL.playingClip = ''; render(); } });
+  render();
+}
+async function slClipEdit(nid, file, what) {
+  const idx = await slIndex(); if (!idx) return toast('Couldn’t reach your cloud storage.');
+  const n = idx.nights.find(x => x.id === nid); if (!n) return;
+  if (what === 'delete') { n.clips = n.clips.filter(c => c.file !== file); await cloud.removeR2([`sleep/${nid}/${file}`]); }
+  else { const c = n.clips.find(c => c.file === file); if (c) c.saved = !c.saved; }
+  await slWriteIndex(idx); SL.nights = idx.nights.sort((a, b) => b.start - a.start); render();
+}
+
+/* ---- rain underneath the Quran ---- */
+async function slQuranRain() {
+  const t = current(), q = t && (t.kind === 'ayah' || t.kind === 'surahrec');
+  const want = !!S.settings.quranRain && q && !engine.el.paused && !SL.status?.active;
+  if (want === !!SL.underOn) return;
+  SL.underOn = want;
+  const snd = (await slSounds()).find(s => s.id === (slSet().sound || 'soft-rain')) || (await slSounds())[0];
+  if (!snd) return;
+  if (SLP) { if (want) SLP.rain({ url: slUrl(snd.file), volume: 0.16 }).catch(() => {}); else SLP.rainStop().catch(() => {}); return; }
+  if (want) { if (!SL.under) { const a = new Audio(slUrl(snd.file)); a.loop = true; a.volume = 0.16; SL.under = a; a.play().catch(() => {}); } }
+  else if (SL.under) { const a = SL.under; SL.under = null; let i = 0; const f = setInterval(() => { a.volume = Math.max(0, 0.16 * (1 - ++i / 15)); if (i >= 15) { clearInterval(f); a.pause(); } }, 100); }
+}
+for (const el of engine.els) for (const ev of ['play', 'pause', 'ended']) el.addEventListener(ev, () => setTimeout(slQuranRain, 50));
+
+/* ---- the screen ---- */
+function slReport(n, big) {
+  const end = n.end || Date.now(), dur = end - n.start, slots = Math.max(1, Math.ceil(dur / 600000));
+  const act = Array.from({ length: slots }, (_, i) => n.activity?.[i] || 0), max = Math.max(...act, 1);
+  const clipSlots = new Set((n.clips || []).map(c => Math.floor((c.at - n.start) / 600000)));
+  const hours = []; { const d = new Date(n.start); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); for (; +d < end; d.setHours(d.getHours() + 1)) hours.push(+d); }
+  const step = Math.max(1, Math.ceil(hours.length / 4));
+  const snd = (SL.sounds || []).find(s => s.id === n.sound);
+  const clips = (n.clips || []).slice().sort((a, b) => a.at - b.at);
+  return `<section class="sl-report${big ? ' big' : ''}">
+    <div class="sl-r-head"><div><div class="sl-eyebrow">${big ? 'Last night' : new Date(n.start).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</div>
+      <div class="sl-r-dur">${slFmtDur(dur)}</div><div class="sl-r-sub">${slTime(n.start)} – ${slTime(end)}${snd ? ' · ' + esc(snd.title) : ''}</div></div></div>
+    ${n.recorded ? `<div class="sl-bars" aria-hidden="true">${act.map((v, i) => `<span class="${clipSlots.has(i) ? 'hit' : ''}" style="height:${Math.max(6, Math.round(100 * v / max))}%"></span>`).join('')}</div>
+    <div class="sl-hours">${hours.filter((_, i) => i % step === 0).map(h => `<span style="left:${(100 * (h - n.start) / dur).toFixed(1)}%">${new Date(h).toLocaleTimeString(undefined, { hour: 'numeric' })}</span>`).join('')}</div>
+    ${clips.length ? `<div class="sl-clips">${clips.map(c => { const key = n.id + '/' + c.file, on = SL.playingClip === key; return `<div class="sl-clip${on ? ' on' : ''}">
+        <button class="sl-c-play" data-action="sl-clip" data-id="${esc(key)}" aria-label="${on ? 'Stop' : 'Play'} clip">${icon(on ? 'pause' : 'play')}</button>
+        <div class="sl-c-meta"><b>${esc(c.kind)}</b><span>${slTime(c.at)} · ${Math.max(1, Math.round(c.dur))} sec</span></div>
+        <button class="sl-c-btn${c.saved ? ' on' : ''}" data-action="sl-clip-save" data-id="${esc(key)}">${c.saved ? 'Saved' : 'Keep'}</button>
+        <button class="sl-c-btn" data-action="sl-clip-del" data-id="${esc(key)}">Delete</button></div>`; }).join('')}</div>`
+      : `<p class="sl-quiet">A quiet night. Nothing loud enough to keep.</p>`}` : `<p class="sl-quiet">This night wasn’t recorded.</p>`}
+  </section>`;
+}
+function slWeek() {
+  const wk = (SL.nights || []).filter(n => n.end && n.start > Date.now() - 7 * 864e5);
+  if (wk.length < 2) return '';
+  const avg = wk.reduce((s, n) => s + (n.end - n.start), 0) / wk.length, snore = wk.filter(n => (n.clips || []).some(c => c.kind === 'Snoring')).length;
+  return `<div class="sl-week"><span>This week</span><span>Average ${slFmtDur(avg)} · ${snore} ${snore === 1 ? 'night' : 'nights'} with snoring</span></div>`;
+}
+VIEWS.sleep = () => {
+  slSounds().then(s => { if (s.length && !VIEWS.sleep.had) { VIEWS.sleep.had = 1; render(); } });
+  slLoad();
+  const set = slSet(), sounds = SL.sounds || [], st = SL.status, active = !!st?.active;
+  const now = new Date(), clock = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, ''), ampm = now.getHours() < 12 ? 'AM' : 'PM';
+  if (active) {
+    const snd = sounds.find(s => s.id === st.sound);
+    return `<div class="sleep night">
+      <div class="sl-night-clock"><span id="sl-clock">${clock}</span><em id="sl-ampm">${ampm}</em></div>
+      <div class="sl-night-sub">${esc(snd?.title || 'Rain')}${st.windDown ? ' · Wind down' : ''}${st.recording ? ' · Recording' : ''}</div>
+      <div class="sl-night-wake">Wake ${slTime(st.wakeAt)}</div>
+      <div class="sl-night-ctl">
+        <label class="sl-vol">${icon('vol')}<input type="range" id="sl-vol" min="0" max="1" step="0.01" value="${set.vol}" aria-label="Rain volume"></label>
+        <button class="sl-stop" data-action="sl-stop">I’m awake</button>
+      </div>
+      <div class="sl-night-hint">Tap anywhere to light the screen</div></div>`;
+  }
+  const latest = (SL.nights || [])[0], morning = latest?.end && Date.now() - latest.end < 14 * 3600e3;
+  const wakeAt = slWakeAt(), sleepMs = wakeAt - Date.now() - (set.wind ? 6 * 60000 : 0);
+  const untilLabel = (SL_UNTIL.find(u => u[0] === set.until) || SL_UNTIL[0])[1];
+  const recRow = SLP ? `<label class="sl-row"><span>Record my sleep</span><input type="checkbox" class="sl-switch" id="sl-record" ${set.record ? 'checked' : ''}></label>`
+    : `<div class="sl-row"><span>Record my sleep</span><span class="sl-val">On your iPhone</span></div>`;
+  const bed = `<section class="sl-bed">
+      <div class="sl-eyebrow">${morning ? 'Tonight' : 'Sleep'}</div>
+      <div class="sl-clock"><span id="sl-clock">${clock}</span><em id="sl-ampm">${ampm}</em></div>
+      <label class="sl-wake">Wake <input type="time" id="sl-wake" value="${esc(set.wake)}"> · ${slFmtDur(sleepMs)} of sleep</label>
+      <div class="sl-tiles">${sounds.map(s => { const [a, b] = SL_TINT[s.id] || ['#222', '#333']; return `<button class="sl-tile${s.id === set.sound ? ' on' : ''}" data-action="sl-sound" data-id="${esc(s.id)}" style="--a:${a};--b:${b}"><i class="sl-drops" aria-hidden="true"></i><b>${esc(s.title)}</b></button>`; }).join('')}</div>
+      <div class="sl-card">
+        <label class="sl-row"><span>Wind down first<em>Surah al-Mulk, then the rain</em></span><input type="checkbox" class="sl-switch" id="sl-wind" ${set.wind ? 'checked' : ''}></label>
+        ${set.wind ? `<label class="sl-row"><span>Rain under the recitation</span><input type="checkbox" class="sl-switch" id="sl-under" ${set.under ? 'checked' : ''}></label>` : ''}
+        <button class="sl-row" data-action="sl-until"><span>Rain plays</span><span class="sl-val">${untilLabel}${icon('down')}</span></button>
+        ${recRow}
+        <label class="sl-row sl-volrow">${icon('vol')}<input type="range" id="sl-vol" min="0" max="1" step="0.01" value="${set.vol}" aria-label="Rain volume"></label>
+      </div>
+      <button class="sl-start" data-action="sl-start" ${SL.busy ? 'disabled' : ''}>${SL.busy ? 'Starting…' : 'Start sleep'}</button>
+      ${SLP && set.record ? '<p class="sl-tip">Leave your iPhone on the nightstand, plugged in.</p>' : ''}
+    </section>`;
+  const reports = (SL.nights || []).slice(morning ? 1 : 0, morning ? 7 : 6).filter(n => n.end);
+  return `<div class="sleep">
+    <div class="sl-top">${back()}<span></span></div>
+    ${morning ? `<div class="sl-morning">${slReport(latest, true)}${slWeek()}</div>` : ''}
+    ${bed}
+    ${!morning ? slWeek() : ''}
+    ${reports.length ? `<h2 class="sl-h">Recent nights</h2>${reports.map(n => slReport(n)).join('')}` : ''}
+    <p class="sl-credits">Sounds: ${(SL.sounds || []).map(s => esc(s.credit)).join(' · ')}</p>
+  </div>`;
+};
+Object.assign(ACT2, {
+  'sl-start': () => slStart(),
+  'sl-stop': () => slStop(),
+  'sl-sound': a => { const s = (SL.sounds || []).find(x => x.id === a.dataset.id); slSave({ sound: a.dataset.id }); render(); if (s) slPreview(s); },
+  'sl-until': () => { const i = SL_UNTIL.findIndex(u => u[0] === slSet().until); slSave({ until: SL_UNTIL[(i + 1) % SL_UNTIL.length][0] }); render(); },
+  'sl-clip': a => { const [nid, file] = a.dataset.id.split('/'); return slPlayClip(nid, file); },
+  'sl-clip-save': a => { const [nid, file] = a.dataset.id.split('/'); return slClipEdit(nid, file, 'save'); },
+  'sl-clip-del': a => { const [nid, file] = a.dataset.id.split('/'); return confirmSheet('Delete this clip?', 'It’s removed from all your devices.', 'Delete', () => slClipEdit(nid, file, 'delete')); },
+  'q-rain': () => { S.settings.quranRain = !S.settings.quranRain; saveSettings(); SL.underOn = !S.settings.quranRain; slQuranRain(); render(); toast(S.settings.quranRain ? 'Rain plays softly under the recitation' : 'Rain off'); },
+});
+document.addEventListener('input', e => { if (e.target.id === 'sl-vol') slVol(+e.target.value); });
+document.addEventListener('change', e => {
+  const id = e.target.id;
+  if (id === 'sl-wake' && e.target.value) { slSave({ wake: e.target.value }); render(); }
+  if (id === 'sl-wind') { slSave({ wind: e.target.checked }); render(); }
+  if (id === 'sl-under') slSave({ under: e.target.checked });
+  if (id === 'sl-record') { slSave({ record: e.target.checked }); render(); }
+});
+// the iPhone app may have been closed overnight: pick the session (or last night's report) back up when it opens
+if (SLP) {
+  SLP.addListener?.('clip', () => { if (SL.status) SL.status.clips = (SL.status.clips || 0) + 1; });
+  setTimeout(() => SLP.status().then(s => { SL.status = s; if (!s?.active) slSync().catch(() => {}); }).catch(() => {}), 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) SLP.status().then(s => { const was = SL.status?.active; SL.status = s; if (was && !s?.active) slLoad(true); else if (S.route === 'sleep') render(); }).catch(() => {}); });
 }

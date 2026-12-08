@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		A1F0F0010000000000000002 /* FofIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0F0020000000000000002 /* FofIntents.swift */; };
 		A1F0F0010000000000000003 /* FofEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0F0020000000000000003 /* FofEQ.swift */; };
+		A1F0F0010000000000000009 /* FofSleep.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0F0020000000000000009 /* FofSleep.swift */; };
 		A1F0F0010000000000000004 /* FofWidgetBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0F0020000000000000004 /* FofWidgetBridge.swift */; };
 		A1F0F0010000000000000001 /* FofPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0F0020000000000000001 /* FofPlayer.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
@@ -25,6 +26,7 @@
 /* Begin PBXFileReference section */
 		A1F0F0020000000000000002 /* FofIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FofIntents.swift; sourceTree = "<group>"; };
 		A1F0F0020000000000000003 /* FofEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FofEQ.swift; sourceTree = "<group>"; };
+		A1F0F0020000000000000009 /* FofSleep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FofSleep.swift; sourceTree = "<group>"; };
 		A1F0F0020000000000000004 /* FofWidgetBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FofWidgetBridge.swift; sourceTree = "<group>"; };
 		A1F0F0020000000000000001 /* FofPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FofPlayer.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -77,6 +79,7 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				A1F0F0020000000000000002 /* FofIntents.swift */,
 				A1F0F0020000000000000003 /* FofEQ.swift */,
+				A1F0F0020000000000000009 /* FofSleep.swift */,
 				A1F0F0020000000000000004 /* FofWidgetBridge.swift */,
 				A1F0F0020000000000000001 /* FofPlayer.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -173,6 +176,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				A1F0F0010000000000000002 /* FofIntents.swift in Sources */,
 				A1F0F0010000000000000003 /* FofEQ.swift in Sources */,
+				A1F0F0010000000000000009 /* FofSleep.swift in Sources */,
 				A1F0F0010000000000000004 /* FofWidgetBridge.swift in Sources */,
 				A1F0F0010000000000000001 /* FofPlayer.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,

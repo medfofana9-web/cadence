@@ -51,6 +51,8 @@
 	<array>
 		<string>arm64</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Fof Music listens while you sleep and keeps short clips of snoring or talking, only if you turn on Record my sleep.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
