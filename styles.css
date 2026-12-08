@@ -2051,3 +2051,7 @@ button.hd-grade{border:0;font:inherit;font-size:11.5px;font-weight:600;cursor:po
   .track.clean::after{left:calc(2px + var(--row-h) - 10px + 12px);right:2px}
   .track.clean:hover .th-ov{display:none}.track.clean.playing .th-ov{display:grid}
 }
+
+/* An app, not a web page: no pinch or double-tap zoom anywhere (the player could get stuck zoomed in, cut off on the right) */
+html{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.now{touch-action:pan-x pan-y}

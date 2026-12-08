@@ -118,6 +118,30 @@ async function setArt(t, blob) {
   if (th) { await db.put('thumbs', t.id, th); swapUrl(S.thumbs, t.id, th); }
   t.colors = await artColors(th || blob);
 }
+/** A designed cover shows the song's name and artist, so it is redrawn whenever those change (a tidied title, an artist found later).
+    Each device remembers which name it drew, since artwork is cached per device. */
+const coverKey = t => `${t.title}\n${t.artist}`;
+const drawnCovers = (() => { try { return JSON.parse(localStorage.getItem('fof-covers') || '{}'); } catch { return {}; } })();
+const markDrawn = t => { drawnCovers[t.id] = coverKey(t); try { localStorage.setItem('fof-covers', JSON.stringify(drawnCovers)); } catch {} };
+const staleCover = t => t && !t.ext && t.designedCover && drawnCovers[t.id] !== coverKey(t);
+const redrawing = new Set();
+async function freshCover(t) {
+  if (!staleCover(t) || redrawing.has(t.id)) return false;
+  redrawing.add(t.id);
+  try {
+    const art = await meta.makeCover(t.title, t.artist, t.category); if (!art) return false;
+    await setArt(t, art); markDrawn(t);
+    if (t.coverFor !== coverKey(t)) { t.coverFor = coverKey(t); if (S.user && t.cloud) cloud.uploadFile('art/' + t.id, art).catch(syncFailed); }
+    await saveTrack(t);
+    if (current()?.id === t.id) { $('#now-art').src = artOf(t, 'full'); $('#p-art').src = artOf(t); $('#now-mini-art').src = artOf(t); }
+    return true;
+  } catch { return false; } finally { redrawing.delete(t.id); }
+}
+async function freshCovers() {
+  const todo = [...S.tracks.values()].filter(staleCover);
+  for (const t of todo) { if (await freshCover(t)) await new Promise(r => setTimeout(r, 30)); }
+  if (todo.length) render();
+}
 /** Older songs get thumbnails and colors in the background, a few at a time, without blocking anything. */
 function backfillArt() {
   const todo = [...S.tracks.values()].filter(t => S.art.has(t.id) && (!S.thumbs.has(t.id) || !t.colors));
@@ -410,6 +434,12 @@ async function boot() {
   if (/iP(hone|ad|od)/.test(navigator.userAgent) && !navigator.standalone && !IN_APP) { document.documentElement.classList.add('ios-browser'); try { if (!localStorage.getItem('cadence-a2hs')) { localStorage.setItem('cadence-a2hs', '1'); setTimeout(() => toast('For full screen: tap Share, then Add to Home Screen'), 2500); } } catch {} }
   renderSidebar();
   listenToOtherTabs();
+  // iPhone: block pinch zoom (Safari ignores user-scalable) and snap back if the page was ever left zoomed in
+  ['gesturestart', 'gesturechange'].forEach(ev => document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
+  const vpMeta = document.querySelector('meta[name=viewport]');
+  const unzoom = () => { if (window.visualViewport && visualViewport.scale > 1.01 && vpMeta) { const c = vpMeta.content; vpMeta.content = c + ', x=1'; requestAnimationFrame(() => { vpMeta.content = c; }); } };
+  window.visualViewport?.addEventListener('resize', () => setTimeout(unzoom, 250));
+  window.unzoomApp = unzoom;
   window.addEventListener('hashchange', route);
   route();
   S.bootDone = true;
@@ -418,7 +448,7 @@ async function boot() {
   warmThumbs();
   updateModes();
   backfillArt();
-  repairClipTitles().then(repairMatches).then(recleanNames).then(restoreTags).then(() => scanFolder()).then(identifyLibrary).then(() => fillGenres());
+  repairClipTitles().then(repairMatches).then(recleanNames).then(restoreTags).then(freshCovers).then(() => scanFolder()).then(identifyLibrary).then(() => fillGenres());
   initCloud();
   const appUrl = new URL(location.href);
   if (appUrl.searchParams.get('fof-build') === BUILD) {
@@ -2037,7 +2067,7 @@ async function importOne(j) {
       if (!artBlob || !reliable) artBlob = await within(fetchFirstImage(found.artUrls), 20000, null) || artBlob;
     }
   }
-  if (!artBlob) { artBlob = await meta.makeCover(t.title, t.artist, t.category); t.designedCover = true; }
+  if (!artBlob) { artBlob = await meta.makeCover(t.title, t.artist, t.category); t.designedCover = true; t.coverFor = coverKey(t); markDrawn(t); }
   t.category = meta.categorize(t);
   const existing = await saveImportedTrack(t, legacyId, f, artBlob);
   if (existing) return skipImport(j, existing);
@@ -2727,6 +2757,7 @@ function paintNow(t) {
   const na = $('#now-art'); if (na.dataset.id !== t.id) { na.classList.remove('in'); void na.offsetWidth; na.src = full; na.dataset.id = t.id; na.classList.add('in'); }
   $('#p-title').textContent = t.title; $('#p-artist').textContent = t.artist;
   $('#now-title').textContent = t.title; $('#now-artist').textContent = t.artist;
+  if (staleCover(t)) freshCover(t);
   $('#now-mini-title').textContent = t.title; $('#now-mini-artist').textContent = t.artist; $('#now-mini-art').src = artOf(t);
   if (t.ext) delete $('#now-artist').dataset.action; else $('#now-artist').dataset.action = 'artist-more';
   document.body.classList.toggle('book-mode', isBook(t));
@@ -3202,6 +3233,7 @@ function coverFlight(opening) {
 }
 function openNow(panel) {
   if (!current()) return;
+  window.unzoomApp?.();
   const n = $('#now'), wasOpen = n.classList.contains('open'); if (!panel && !wasOpen) coverFlight(true); n.classList.add('open'); n.setAttribute('aria-hidden', 'false'); document.body.classList.add('now-is-open');
   if (panel) { P.panel = panel; n.classList.add('panel-open'); } else if (innerWidth <= 820) n.classList.remove('panel-open');
   if (!wasOpen) { history.pushState({ now: true }, ''); P.nowState = true; }
