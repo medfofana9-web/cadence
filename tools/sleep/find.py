@@ -1,8 +1,16 @@
 """Lists openly licensed rain recordings on Wikimedia Commons (license, length, format) so the best ones can be picked."""
-import json, urllib.request, urllib.parse
-UA = {'User-Agent': 'FofMusic/1.0 (sleep sounds; medfofana9-web.github.io/cadence)'}
+import json, time, urllib.request, urllib.parse, urllib.error
+UA = {'User-Agent': 'FofMusicSleepSounds/1.0 (https://medfofana9-web.github.io/cadence/) python-urllib'}
 API = 'https://commons.wikimedia.org/w/api.php?'
-def get(p): return json.load(urllib.request.urlopen(urllib.request.Request(API + urllib.parse.urlencode({**p, 'format': 'json'}), headers=UA), timeout=60))
+def get(p):
+    for k in range(6):
+        try:
+            time.sleep(1.5)
+            return json.load(urllib.request.urlopen(urllib.request.Request(API + urllib.parse.urlencode({**p, 'format': 'json', 'maxlag': 5}), headers=UA), timeout=60))
+        except urllib.error.HTTPError as e:
+            if e.code != 429: raise
+            time.sleep(int(e.headers.get('retry-after') or 10) + 5 * k)
+    raise RuntimeError('rate limited')
 titles = set()
 for cat in ['Category:Sounds of rain', 'Category:Audio files of rain', 'Category:Sounds of thunder', 'Category:Rain sounds', 'Category:Sounds of thunderstorms', 'Category:Ambient sounds of rain']:
     try:
