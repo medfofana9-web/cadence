@@ -1,0 +1,8 @@
+name: Sleep sounds search
+on: { workflow_dispatch: {} }
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/sleep/find.py
