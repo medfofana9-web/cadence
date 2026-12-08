@@ -2136,7 +2136,8 @@ html.sleep-dim .sl-night-clock{color:#5a2a22}
 html.sleep-dim .sl-night-sub,html.sleep-dim .sl-night-wake{color:#3e2420}
 html.sleep-dim .sl-night-ctl{opacity:0;pointer-events:none}
 html.sleep-dim .sl-night-hint{opacity:1}
-html.sleep-dim .ambient,html.sleep-dim .amb{display:none!important}
+html.sleep-dim .ambient,html.sleep-dim .amb,html.sleep-dim #backdrop{display:none!important}
+html.sleep-dim .sl-night-clock em{color:#3e2420}
 #view[data-screen=quran] .btn.on{background:var(--accent);color:var(--accent-ink)}
 @media (min-width:821px){.sl-clock{font-size:88px}.sl-tile{height:104px}}
 .sleep-on #app,.drive-on #app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}

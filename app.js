@@ -7329,7 +7329,7 @@ VIEWS.sleep = () => {
       <div class="sl-night-sub">${esc(snd?.title || 'Rain')}${st.windDown ? ' · Wind down' : ''}${st.recording ? ' · Recording' : ''}</div>
       <div class="sl-night-wake">Wake ${slTime(st.wakeAt)}</div>
       <div class="sl-night-ctl">
-        <label class="sl-vol">${icon('vol')}<input type="range" id="sl-vol" min="0" max="1" step="0.01" value="${set.vol}" aria-label="Rain volume"></label>
+        <label class="sl-vol">${icon('vol')}<input type="range" id="sl-vol" class="setting-range" min="0" max="1" step="0.01" value="${set.vol}" style="--p:${Math.round(set.vol * 100)}%" aria-label="Rain volume"></label>
         <button class="sl-stop" data-action="sl-stop">I’m awake</button>
       </div>
       <div class="sl-night-hint">Tap anywhere to light the screen</div></div>`;
@@ -7342,14 +7342,14 @@ VIEWS.sleep = () => {
   const bed = `<section class="sl-bed">
       <div class="sl-eyebrow">${morning ? 'Tonight' : 'Sleep'}</div>
       <div class="sl-clock"><span id="sl-clock">${clock}</span><em id="sl-ampm">${ampm}</em></div>
-      <label class="sl-wake">Wake <input type="time" id="sl-wake" value="${esc(set.wake)}"> · ${slFmtDur(sleepMs)} of sleep</label>
+      <label class="sl-wake">Wake <input type="time" id="sl-wake" value="${esc(set.wake)}">${sleepMs > 0 && sleepMs < 14 * 3600e3 ? ` · ${slFmtDur(sleepMs)} of sleep` : ''}</label>
       <div class="sl-tiles">${sounds.map(s => { const [a, b] = SL_TINT[s.id] || ['#222', '#333']; return `<button class="sl-tile${s.id === set.sound ? ' on' : ''}" data-action="sl-sound" data-id="${esc(s.id)}" style="--a:${a};--b:${b}"><i class="sl-drops" aria-hidden="true"></i><b>${esc(s.title)}</b></button>`; }).join('')}</div>
       <div class="sl-card">
         <label class="sl-row"><span>Wind down first<em>Surah al-Mulk, then the rain</em></span><input type="checkbox" class="sl-switch" id="sl-wind" ${set.wind ? 'checked' : ''}></label>
         ${set.wind ? `<label class="sl-row"><span>Rain under the recitation</span><input type="checkbox" class="sl-switch" id="sl-under" ${set.under ? 'checked' : ''}></label>` : ''}
         <button class="sl-row" data-action="sl-until"><span>Rain plays</span><span class="sl-val">${untilLabel}${icon('down')}</span></button>
         ${recRow}
-        <label class="sl-row sl-volrow">${icon('vol')}<input type="range" id="sl-vol" min="0" max="1" step="0.01" value="${set.vol}" aria-label="Rain volume"></label>
+        <label class="sl-row sl-volrow">${icon('vol')}<input type="range" id="sl-vol" class="setting-range" min="0" max="1" step="0.01" value="${set.vol}" style="--p:${Math.round(set.vol * 100)}%" aria-label="Rain volume"></label>
       </div>
       <button class="sl-start" data-action="sl-start" ${SL.busy ? 'disabled' : ''}>${SL.busy ? 'Starting…' : 'Start sleep'}</button>
       ${SLP && set.record ? '<p class="sl-tip">Leave your iPhone on the nightstand, plugged in.</p>' : ''}
@@ -7374,7 +7374,7 @@ Object.assign(ACT2, {
   'sl-clip-del': a => { const [nid, file] = a.dataset.id.split('/'); return confirmSheet('Delete this clip?', 'It’s removed from all your devices.', 'Delete', () => slClipEdit(nid, file, 'delete')); },
   'q-rain': () => { S.settings.quranRain = !S.settings.quranRain; saveSettings(); SL.underOn = !S.settings.quranRain; slQuranRain(); render(); toast(S.settings.quranRain ? 'Rain plays softly under the recitation' : 'Rain off'); },
 });
-document.addEventListener('input', e => { if (e.target.id === 'sl-vol') slVol(+e.target.value); });
+document.addEventListener('input', e => { if (e.target.id === 'sl-vol') { e.target.style.setProperty('--p', Math.round(e.target.value * 100) + '%'); slVol(+e.target.value); } });
 document.addEventListener('change', e => {
   const id = e.target.id;
   if (id === 'sl-wake' && e.target.value) { slSave({ wake: e.target.value }); render(); }
