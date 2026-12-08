@@ -19,6 +19,7 @@ def ms(d):
     try: return int(parsedate_to_datetime(d).timestamp() * 1000)
     except Exception: return 0
 PROPHET = re.compile(r"\b(stor(y|ies)|lives?) of (the )?prophets?\b|\bprophets?\b.*\b(AS|A\.S|alayhis)\b|\bProphet (Adam|Nuh|Noah|Hud|Salih|Ibrahim|Abraham|Lut|Ismail|Ishaq|Yaqub|Yusuf|Joseph|Ayyub|Shuaib|Musa|Moses|Harun|Dawud|David|Sulayman|Sulaiman|Solomon|Ilyas|Yunus|Jonah|Zakariya|Yahya|Isa|Jesus|Idris|Dhul)", re.I)
+QURAN_STORY = re.compile(r'^stories from the quran|people of the garden', re.I)   # Shaykh Shady's 2020 Quran stories series
 NOT_REMINDER = re.compile(r'donat|appeal|fundrais|charity drive|#\s*\d|\b(day|part|episode|ep|lesson|session)\s*\d', re.I)   # ads and parts of longer series
 KHIDR_BY = ['abu-taymiyyah', 'adnaan-menk', 'ali-albarghouthi', 'bilal-assad', 'hatem-al-haj', 'ismail-kamdar', 'majed-mahmoud', 'mohammad-ali-hazratji',
             'mohamad-baajour', 'mohammad-elshinawy', 'mufti-menk', 'muiz-bukhary', 'nadim-bashir', 'nouman-ali-khan', 'riad-ouarzazi', 'shadee-elmasry', 'yasir-qadhi']
@@ -60,6 +61,7 @@ for sp in list(dict.fromkeys(SPEAKERS + KHIDR_BY + TOPIC_BY)):
     if sp == 'shady-alsuleiman':
         add('mc-shady-all', 'All Lectures', items, 'shady', -1)                      # newest first
         if pro: add('mc-shady-prophets', 'Stories of the Prophets', pro, 'prophets')
+        add('mc-shady-quran-stories', 'Stories from the Quran', [e for e in items if QURAN_STORY.search(e['title'])], 'shady')   # oldest first
     elif pro: add('mc-' + sp + '-prophets', 'Stories of the Prophets', pro, 'prophets')
 # (Summaries and transcripts are fetched by the app itself: Muslim Central serves them to apps, not to this build server.)
 if khidr:   # Musa (AS) and al-Khidr: every lecture on it, all speakers, oldest first
