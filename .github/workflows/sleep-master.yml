@@ -1,0 +1,16 @@
+name: Sleep sounds master
+on: { workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  master:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -qq ffmpeg >/dev/null && pip install -q tensorflow-cpu tensorflow-hub soundfile numpy
+      - run: python3 tools/sleep/master.py
+      - name: Save the results on the sleep-work branch for review
+        run: |
+          cd out && git init -q && git checkout -q -b sleep-work && git add -A
+          git -c user.name=fof-bot -c user.email=bot@users.noreply.github.com commit -qm "Mastered sleep sounds"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" sleep-work
