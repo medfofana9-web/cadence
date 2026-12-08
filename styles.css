@@ -2139,3 +2139,5 @@ html.sleep-dim .sl-night-hint{opacity:1}
 html.sleep-dim .ambient,html.sleep-dim .amb{display:none!important}
 #view[data-screen=quran] .btn.on{background:var(--accent);color:var(--accent-ink)}
 @media (min-width:821px){.sl-clock{font-size:88px}.sl-tile{height:104px}}
+.sleep-on #app,.drive-on #app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.sleep-on #main,.drive-on #main{grid-column:1/-1;grid-row:1/-1}
