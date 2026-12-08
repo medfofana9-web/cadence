@@ -1,0 +1,30 @@
+[
+ {
+  "id": "soft-rain",
+  "title": "Soft rain",
+  "file": "sounds/soft-rain.m4a",
+  "duration": 542,
+  "credit": "Calm rain, Wikimedia Commons, CC BY-SA 4.0"
+ },
+ {
+  "id": "rain-roof",
+  "title": "Rain on roof",
+  "file": "sounds/rain-roof.m4a",
+  "duration": 481,
+  "credit": "Regen op een pannendak, Beeld en Geluid, CC BY-SA 3.0"
+ },
+ {
+  "id": "rain-drips",
+  "title": "Rain and drips",
+  "file": "sounds/rain-drips.m4a",
+  "duration": 197,
+  "credit": "Regen met druipwater, Beeld en Geluid, CC BY-SA 3.0"
+ },
+ {
+  "id": "thunder",
+  "title": "Distant thunder",
+  "file": "sounds/thunder.m4a",
+  "duration": 987,
+  "credit": "Thunderstorm after hot summer day, Wikimedia Commons, public domain"
+ }
+]

@@ -1,0 +1,11 @@
+Soft rain: Calm rain.wav — 600s, removed 8% (5 clean stretches)
+  → soft-rain.m4a 9.0 min, 11.2 MB; loudness 10–90%: -29.9 to -27.8 dB; peaks over median+15dB: 956; anything-not-rain frames left: 0; mostly Water 56%, Stream 21%, Rain 17%, Boat, Water vehicle 3%
+Rain on roof: Regen op een pannendak - SoundCloud - Beeld en Geluid.ogg — 652s, removed 24% (6 clean stretches)
+  → rain-roof.m4a 8.0 min, 9.7 MB; loudness 10–90%: -27.3 to -23.9 dB; peaks over median+15dB: 233; anything-not-rain frames left: 17; mostly Water 53%, Stream 12%, Ocean 11%, Vehicle 10%
+Rain and drips: Regen met druipwater - SoundCloud - Beeld en Geluid.ogg — 373s, removed 45% (4 clean stretches)
+  → rain-drips.m4a 3.3 min, 4.1 MB; loudness 10–90%: -27.8 to -24.1 dB; peaks over median+15dB: 272; anything-not-rain frames left: 6; mostly Rain 71%, Water 12%, Animal 6%, Outside, rural or natural 3%
+Distant thunder: Thunderstorm after hot summer day 17 minutes 01 of 04.ogg — 254s, removed 0% (1 clean stretches)
+Distant thunder: Thunderstorm after hot summer day 17 minutes 02 of 04.ogg — 254s, removed 0% (1 clean stretches)
+Distant thunder: Thunderstorm after hot summer day 17 minutes 03 of 04.ogg — 254s, removed 0% (1 clean stretches)
+Distant thunder: Thunderstorm after hot summer day 17 minutes 04 of 04.ogg — 254s, removed 6% (3 clean stretches)
+  → thunder.m4a 16.5 min, 20.0 MB; loudness 10–90%: -26.7 to -20.8 dB; peaks over median+15dB: 60; anything-not-rain frames left: 11; mostly Rain 31%, Thunderstorm 18%, Water 12%, Pink noise 10%
