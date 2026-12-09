@@ -15,6 +15,7 @@ import { Index, fold } from './lib/search.js';
 import { FLOW_STYLES, mergeFlowFeedback, selectFlow } from './lib/flow.js';
 import { createDetailCache, distinctRecommendations, groupReleases } from './lib/discover.js';
 import { thumbnail, artColors } from './lib/image.js';
+import * as barrett from './lib/barrett.js';
 /** The version these files belong to (stamped when published); a phone holding older files updates itself. */
 const BUILD = 'dev';
 problems.start(() => ({ route: (S?.route || '') + (S?.param ? '/' + S.param : ''), version: BUILD, signedIn: !!S?.user }));
@@ -402,6 +403,7 @@ async function boot() {
   for (const [id, t] of tracks) S.tracks.set(id, t);
   for (const t of await kv.get('ext', [])) { if (t.kind === 'episode') t.title = pods.tidy(t.title); S.ext.set(t.id, t); }
   // YouTube recitations are off (ads); Imam Feysal comes back once his recitations are downloaded audio
+  for (const t of barrett.tracks(enArt())) { const had = S.ext.get(t.id); S.ext.set(t.id, had ? { ...t, path: had.path, local: had.local } : t); }
   S.pod = await kv.get('pod', { subs: [], prog: {}, saved: {} });
   pinnedPlaylists = new Set(await kv.get('pinnedPlaylists', []));
   S.quranSpot = await kv.get('quranSpot', null);
@@ -788,7 +790,7 @@ function route(ev) {
   const libRoutes = ['imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
-    a.classList.toggle('active', r === S.route || (r === 'new' && ['dz-artist', 'dz-album'].includes(S.route)) || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
+    a.classList.toggle('active', r === S.route || (r === 'new' && ['dz-artist', 'dz-album'].includes(S.route)) || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters', 'english'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
   });
   $$('#sidebar-playlists .nav-link').forEach(a => a.classList.toggle('active', (S.route === 'playlist' || S.route === 'smart') && a.dataset.pl === S.param));
   if (S.route !== 'review') stopTrackPreview();
@@ -1221,7 +1223,7 @@ VIEWS.home = () => {
       <h1 class="ellipsis">${cur ? '<span class="eq hero-eq"><i></i><i></i><i></i></span>' : ''}${esc(hero.title)}</h1><div class="sub ellipsis">${esc(hero.artist)}${hero.album ? ' · ' + esc(hero.album) : ''}</div>
       ${cur ? '<div class="hero-progress"><i id="hero-bar"></i></div>' : ''}
       <div class="row-actions">${cur ? `<button class="btn primary" data-action="toggle"><span class="when-playing"><svg><use href="#i-pause"/></svg>Pause</span><span class="when-paused"><svg><use href="#i-play"/></svg>${resumeAt ? `Resume at ${fmt(resumeAt)}` : 'Resume'}</span></button>` : `<button class="btn primary" data-play-list="${heroKey}" data-i="0"><svg><use href="#i-play"/></svg>Play</button>`}
-      ${hero.kind === 'ayah' || hero.kind === 'surahrec' ? `<a class="btn ghost" href="#/quran/${hero.surah}"><svg><use href="#i-quran"/></svg>Open reader</a>` : hero.kind === 'episode' ? `<a class="btn ghost" href="#/show/${hero.showId}"><svg><use href="#i-podcast"/></svg>Show</a>` : hero.kind === 'yt' ? `<a class="btn ghost" href="#/feysal/${hero.albumKey}"><svg><use href="#i-quran"/></svg>All recitations</a>` : `<button class="btn ghost" data-action="radio" data-id="${hero.id}"><svg><use href="#i-radio"/></svg>Song radio</button>`}</div></div>
+      ${hero.kind === 'ayah' || hero.kind === 'surahrec' ? `<a class="btn ghost" href="#/quran/${hero.surah}"><svg><use href="#i-quran"/></svg>Open reader</a>` : hero.kind === 'episode' ? `<a class="btn ghost" href="${hero.showId === barrett.SHOW ? '#/english' : '#/show/' + hero.showId}"><svg><use href="#i-podcast"/></svg>Show</a>` : hero.kind === 'yt' ? `<a class="btn ghost" href="#/feysal/${hero.albumKey}"><svg><use href="#i-quran"/></svg>All recitations</a>` : `<button class="btn ghost" data-action="radio" data-id="${hero.id}"><svg><use href="#i-radio"/></svg>Song radio</button>`}</div></div>
   </section>` : ''}
   ${contRow(cont)}
   ${S.wantNew ? (() => { const got = wants().filter(w => w.arrived).sort((a, b) => b.arrived - a.arrived).slice(0, S.wantNew); return `<a class="check-banner want-banner" href="#/import/want"><div class="cb-stack">${got.slice(0, 3).map(w => `<img src="${esc(w.art)}" alt="">`).join('')}</div><div><b>${count(S.wantNew)} from your Want list ${S.wantNew === 1 ? 'is' : 'are'} here</b><span>${esc(got.slice(0, 2).map(w => w.title).join(', '))}${S.wantNew > 2 ? ' and more' : ''}</span></div><svg class="chev"><use href="#i-back"/></svg></a>`; })() : ''}
@@ -1601,6 +1603,7 @@ VIEWS.artists = () => {
 };
 VIEWS.artist = () => {
   if (S.param === feysal.NAME) return VIEWS.feysal();
+  if (S.param === barrett.NAME) return VIEWS.english();
   const name = S.param; const ts = groups('creditedArtist').get(name) || [];
   if (!ts.length) return `${back()}<div class="empty-state small"><h2>Artist not found</h2></div>`;
   const popular = [...ts].sort((a, b) => (b.plays || 0) - (a.plays || 0) || (b.liked - a.liked) || byAdded(a, b));
@@ -2772,7 +2775,7 @@ function paintNow(t) {
     $('#ic-lyrics-label').textContent = label;
     $('#ic-lyrics').setAttribute('aria-label', label);
   }
-  $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
+  $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.showId === barrett.SHOW ? '#/english' : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
   $('#now-from').textContent = P.mode === 'flow' ? 'FOF Flow · ' + (FLOW_STYLES[P.seed] || FLOW_STYLES.mix) : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
   document.title = `${t.title} · ${t.artist}`;
@@ -4001,6 +4004,8 @@ document.addEventListener('click', async e => {
       case 'mem-step': { const [k, d] = id.split(':'); return memAdjust(k, +d); }
       case 'mem-start': return memStart();
       case 'pod-dl': return podDownload(id);
+      case 'en-play': e.preventDefault(); e.stopPropagation(); return enPlay();
+      case 'en-save-all': return enSaveAll();
       case 'pod-follow': return podFollow(id);
       case 'pod-clear': PC.results = null; PC.q = ''; return render();
       case 'shelf-prev': case 'shelf-next': { const sh = a.closest('.section')?.querySelector('.shelf'); if (sh) sh.scrollBy({ left: (a.dataset.action === 'shelf-next' ? 1 : -1) * sh.clientWidth * .85, behavior: 'smooth' }); return; }
@@ -5388,6 +5393,40 @@ VIEWS.feysal = (tab) => {
     ${trackRows(tracks, { cols: [], context: feysal.NAME + ' · ' + al.title, key: 'fy-' + k })}
     <p class="muted fy-note">Streams from Tarteel Network on YouTube. Needs an internet connection.</p>`;
 };
+/** Quran in English: Sean Barrett reads Maulana Wahiduddin Khan's translation, surah by surah. */
+var enArtUrl;
+function enArt() { return enArtUrl || (enArtUrl = quran.cover('In English', 'القرآن')); }
+const enAll = () => barrett.tracks(enArt()).map(t => S.ext.get(t.id) || t);
+const enLen = sec => { const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + ' hr' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min'; };
+function enCard() {
+  const all = enAll(), sur = all.filter(t => t.surah), cur = current(), here = cur?.showId === barrett.SHOW ? cur : null;
+  const total = sur.reduce((n, t) => n + t.duration, 0);
+  return `<a class="en-card" href="#/english"><img class="en-art" src="${enArt()}" alt=""><div class="en-main"><div class="en-eyebrow">${here ? 'Now playing' : 'Read in English'}</div><div class="en-t">${here ? esc(here.title) : barrett.TITLE}</div><div class="en-s">${esc(barrett.NAME)} · 114 surahs · ${Math.round(total / 3600)} hr</div></div>
+    <button class="en-play" data-action="en-play" aria-label="Play">${icon('play')}</button></a>`;
+}
+VIEWS.english = () => {
+  const all = enAll(), sur = all.filter(t => t.surah), extra = all.filter(t => !t.surah);
+  const saved = sur.filter(t => t.path || t.local).length, total = sur.reduce((n, t) => n + t.duration, 0);
+  const dl = NATIVE ? `<button class="btn" data-action="en-save-all">${icon('download')}${saved === sur.length ? 'Saved on this iPhone' : saved ? `Save the rest (${sur.length - saved})` : 'Save for offline'}</button>` : '';
+  return `${back()}${collHead({ img: enArt(), tracks: sur, eyebrow: 'Translation', title: barrett.TITLE, ctxRoute: 'english', actions: dl,
+    meta: `Read by ${esc(barrett.NAME)} · Maulana Wahiduddin Khan · 114 surahs · ${enLen(total)}` })}
+    ${trackRows(sur, { cols: [], context: barrett.TITLE, key: 'en-surahs' })}
+    <section class="section"><div class="section-head"><h2>Introduction and closing</h2></div>${trackRows(extra, { cols: [], header: false, context: barrett.TITLE, key: 'en-extra' })}</section>
+    <p class="muted fy-note">Free from Goodword Books.${NATIVE ? '' : ' Save for offline in the iPhone app.'}</p>`;
+};
+async function enSaveAll() {
+  const todo = enAll().filter(t => t.surah && !t.path && !t.local); if (!todo.length) return toast('Already saved on this iPhone');
+  toast(`Saving ${todo.length} surahs for offline…`);
+  let ok = 0;
+  for (const t of todo) { try { const r = await NATIVE.download({ url: t.url, name: 'pod-' + t.id.slice(4) + '.mp3' }); saveExt({ ...t, path: r.path }); ok++; if (S.route === 'english' && ok % 5 === 0) render(); } catch (e) { console.warn('en save', e); } }
+  toast(ok === todo.length ? 'Quran in English is saved for offline' : `Saved ${ok} of ${todo.length}. Try again for the rest.`); render();
+}
+async function enPlay() {
+  const all = enAll().filter(t => t.surah), cur = current();
+  let i = 0; if (cur?.showId === barrett.SHOW && cur.surah) i = cur.surah - 1;
+  else { const last = S.history.find(id => id.startsWith('pod:sb-')); const t = last && S.ext.get(last); if (t?.surah) i = t.surah - 1; }
+  await playList(all.map(t => t.id), i, { context: barrett.TITLE, ctxRoute: 'english', mode: 'podcast', ordered: true });
+}
 VIEWS.quran = () => {
   if (S.param) { const [n, v] = String(S.param).split('.').map(Number); if (v) QR.scrollTo = v; return quranReader(n); }
   const list = qList(), spot = S.quranSpot, r = rec(); qRecs();
@@ -5410,6 +5449,7 @@ VIEWS.quran = () => {
   return `<div class="page-head"><h1>Quran</h1></div>${hdTop('quran')}
     ${sname ? `<div class="q-continue" data-action="q-resume"><div><div class="q-c-eyebrow">Continue · ${esc(recById(spot.reciter || reciterId())?.name || r.name)}</div><div class="q-c-t">${esc(sname.englishName)}</div><div class="q-c-s">Verse ${spot.ayah} of ${sname.numberOfAyahs}</div><div class="q-c-bar"><i style="width:${Math.max(2, spot.ayah / sname.numberOfAyahs * 100)}%"></i></div></div><span class="q-c-play">${icon('play')}</span></div>` : ''}
     ${d?.ar ? `<a class="q-daily" href="#/quran/${d.s}.${d.v}"><div class="q-daily-ref">Verse of the day · ${esc(d.name)} ${d.v}</div><div class="q-daily-ar" dir="rtl" lang="ar">${esc(d.ar)}</div><div class="q-daily-en">${esc(d.en)}</div></a>` : ''}
+    ${enCard()}
     <div class="settings-group q-group"><a class="set-row" href="#/reciters"><span>Reciter</span><span class="set-val">${esc(r.name)}${icon('back', 'chev')}</span></a>
 </div>
     <div class="seg q-seg" role="tablist">${[['surah', 'Surah'], ['juz', 'Juz'], ['saved', 'Saved']].map(([k, l]) => `<button role="tab" aria-selected="${QR.tab === k}" class="${QR.tab === k ? 'on' : ''}" data-action="q-tab" data-id="${k}">${l}</button>`).join('')}</div>
@@ -5515,7 +5555,7 @@ async function qPlay(n, from = 1, { keepPaused = false } = {}) {
 /** Keeps the highlighted verse in step with a whole-surah recording, and runs Memorize repeats. */
 function qTick(c) {
   const t = current(); if (t?.kind !== 'surahrec') return;
-  const tm = QR.timing.get(t.read + ':' + t.surah);
+  const tm = QR.timing.get(t.read + ':' + t.surah) || (!t.read && String(t.id).startsWith('qs:en:') ? qEstimate(t) : null);
   if (!tm) { if (t.read && !QR.loadingT) { QR.loadingT = true; quran.timing(t.read, t.surah).then(x => QR.timing.set(t.read + ':' + t.surah, x)).catch(() => {}).finally(() => { QR.loadingT = false; }); } return; }
   const ms = c * 1000;
   if (P.mem && P.mem.s === t.surah && !P.mem.wait) {
@@ -5525,6 +5565,19 @@ function qTick(c) {
   let v = tm.findIndex(([a, b]) => ms >= a && ms < b) + 1;
   if (!v) v = ms >= (tm[tm.length - 1]?.[1] || Infinity) ? tm.length : QR.curV;
   if (v && v !== QR.curV) { QR.curV = v; qMark(); }
+}
+/** An English reading has no published verse timings, so each verse gets a share of the recording
+ *  in proportion to how much English it has, after a short opening (surah title and Bismillah). */
+function qEstimate(t) {
+  const key = 'est:' + t.surah, have = QR.timing.get(key); if (have) return have;
+  const ayahs = QR.text.get(t.surah), dur = engine.el.duration;
+  if (!ayahs) { qText(t.surah); return null; }
+  if (!isFinite(dur) || dur <= 0) return null;
+  const PAUSE = 18, lead = t.surah === 9 ? 45 : 95; // a verse break costs about as long as 18 letters
+  const w = ayahs.map(a => a.en.replace(/\[[^\]]*\]|\([^)]*\)/g, '').length * 0.85 + a.en.length * 0.15 + PAUSE);
+  const total = lead + w.reduce((a, b) => a + b, 0), per = dur * 1000 / total;
+  let at = lead * per; const tm = w.map(x => { const r = [at, at + x * per]; at += x * per; return r; });
+  QR.timing.set(key, tm); return tm;
 }
 function qMark() {
   const cv = curVerse(); if (!cv) return;
@@ -7277,7 +7330,7 @@ async function slClipEdit(nid, file, what) {
 
 /* ---- rain underneath the Quran ---- */
 async function slQuranRain() {
-  const t = current(), q = t && (t.kind === 'ayah' || t.kind === 'surahrec');
+  const t = current(), q = t && (t.kind === 'ayah' || t.kind === 'surahrec' || t.showId === barrett.SHOW);
   const want = !!S.settings.quranRain && q && !engine.el.paused && !SL.status?.active;
   if (want === !!SL.underOn) return;
   SL.underOn = want;

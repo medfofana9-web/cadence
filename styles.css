@@ -1027,6 +1027,16 @@ html[data-theme=light],[data-theme=light] body,[data-theme=light] #backdrop{back
 }
 
 /* ===== Quran ===== */
+.en-card{display:flex;align-items:center;gap:16px;padding:14px;border-radius:20px;background:#163029;color:#f3ecd6;margin-bottom:18px;transition:transform .2s var(--ease,ease)}
+.en-card:active{transform:scale(.985)}
+.en-art{width:84px;height:84px;border-radius:12px;flex-shrink:0;box-shadow:0 6px 18px rgba(0,0,0,.28)}
+.en-main{flex:1;min-width:0}
+.en-eyebrow{font-size:12px;color:#cdb98a;letter-spacing:.02em}
+.en-t{font-size:19px;font-weight:700;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.en-s{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:rgba(243,236,214,.7);margin-top:2px}
+.en-play{width:44px;height:44px;border-radius:50%;border:0;background:#e9dcb4;color:#163029;display:grid;place-items:center;flex-shrink:0;cursor:pointer}
+.en-play svg{width:18px;height:18px;margin-left:2px}
+[data-theme=light] .en-card{background:#dcebe4;color:#0f2c23}[data-theme=light] .en-eyebrow{color:#6b5a2c}[data-theme=light] .en-s{color:rgba(15,44,35,.65)}[data-theme=light] .en-play{background:#163029;color:#f3ecd6}
 .q-continue{display:flex;align-items:center;gap:14px;padding:16px 18px;border-radius:18px;background:#1c3a31;color:#fff;cursor:pointer;margin-bottom:18px}
 [data-theme=light] .q-continue{background:#dcebe4;color:#0f2c23}
 .q-c-eyebrow{font-size:12.5px;opacity:.7}.q-c-t{font-size:19px;font-weight:700;letter-spacing:-.01em}.q-c-s{font-size:13.5px;opacity:.7}
