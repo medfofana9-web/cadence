@@ -424,14 +424,14 @@ async function boot() {
   const saved = await kv.get('player', null);
   // the spot is also kept in quick storage, which survives the app being swiped away mid-save
   try { const q = JSON.parse(localStorage.getItem('fof-spot') || 'null'); if (saved && q && saved.queue?.[saved.idx] === q.id && q.time > (saved.time || 0)) saved.time = q.time; } catch {}
-  const adopted = await natAdopt(saved);
+  const adopted = await within(natAdopt(saved), 2500, false);
   if (!adopted && saved?.queue?.length) {
     P.queue = saved.queue.filter(id => T(id));
     P.idx = Math.min(Math.max(saved.idx, 0), P.queue.length - 1);
     Object.assign(P, { shuffle: !!saved.shuffle, repeat: saved.repeat || 'off', context: saved.context || '', contextRoute: saved.contextRoute || '', mode: saved.mode || null, seed: saved.seed || null, autoAdded: new Set(saved.autoAdded || []), activeAt: saved.at || 0 });
     P.played = (saved.played || []).filter(id => S.tracks.has(id));
     // remember the spot even if the song can't load yet (on the phone, songs wait for sign-in to finish)
-    if (P.idx >= 0 && P.queue.length) { P.resumeId = P.queue[P.idx]; P.resumeAt = saved.time || 0; const ok = await loadTrack(P.queue[P.idx], { autoplay: false, quiet: true }); if (ok && saved.time) seekWhenReady(saved.time); }
+    if (P.idx >= 0 && P.queue.length) { P.resumeId = P.queue[P.idx]; P.resumeAt = saved.time || 0; const ok = await within(loadTrack(P.queue[P.idx], { autoplay: false, quiet: true }), 3000, false); if (ok && saved.time) seekWhenReady(saved.time); }
   }
   if (/iP(hone|ad|od)/.test(navigator.userAgent) && !navigator.standalone && !IN_APP) { document.documentElement.classList.add('ios-browser'); try { if (!localStorage.getItem('cadence-a2hs')) { localStorage.setItem('cadence-a2hs', '1'); setTimeout(() => toast('For full screen: tap Share, then Add to Home Screen'), 2500); } } catch {} }
   renderSidebar();
@@ -3932,7 +3932,8 @@ function exportData() {
 // Small taps you can feel. Android uses vibrate; iPhone (iOS 18+) gives a tick when a switch control is toggled.
 const haptic = (() => {
   // the iPhone app has a real tap engine; Safari gets a tick from a hidden switch
-  const sl = window.__fofSleep = window.Capacitor?.isPluginAvailable?.('FofSleep') ? window.Capacitor.registerPlugin('FofSleep') : null;
+  let sl = null; try { sl = window.Capacitor?.isPluginAvailable?.('FofSleep') ? window.Capacitor.registerPlugin('FofSleep') : null; } catch {}
+  window.__fofSleep = sl;
   if (navigator.vibrate && !sl) return () => { try { navigator.vibrate(8); } catch {} };
   const lab = document.createElement('label'); lab.setAttribute('aria-hidden', 'true');
   lab.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;left:-10px;top:0';
@@ -4324,7 +4325,7 @@ window.addEventListener('pagehide', () => { flushListen(); savePlayer(true); });
 })();
 
 bindReader();
-boot();
+boot().catch(e => { console.error('boot', e); try { if (!S.bootDone) { window.addEventListener('hashchange', route); route(); S.bootDone = true; } } catch (e2) { console.error('boot route', e2); } });
 
 /* =====================================================================
    Podcasts
@@ -7171,7 +7172,7 @@ if (DESK) {
 /* =====================================================================
    Sleep: rain all night, an optional recitation first, and (on iPhone) a recording of the night
    ===================================================================== */
-const SLP = window.__fofSleep ?? (window.Capacitor?.isPluginAvailable?.('FofSleep') ? window.Capacitor.registerPlugin('FofSleep') : null);
+const SLP = window.__fofSleep ?? null;
 const SL = { sounds: null, nights: null, status: null, clip: null, playingClip: '', dimT: 0, dimmed: false, web: null, under: null, preview: null, busy: false, loadedAt: 0, err: '' };
 const SL_UNTIL = [['wake', 'All night'], ['30', '30 min'], ['60', '1 hour'], ['120', '2 hours']];
 const SL_TINT = { 'soft-rain': ['#1b2b3b', '#2b4660'], 'rain-roof': ['#232a31', '#3a4652'], 'rain-drips': ['#18292a', '#2a4644'], 'thunder': ['#221f30', '#3b3554'] };
