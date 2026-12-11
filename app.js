@@ -973,7 +973,7 @@ function tile({ href, title, tracks, img }) {
 }
 function shelf(title, inner, { more, sub } = {}) {
   if (!inner) return '';
-  return `<section class="section"><div class="section-head"><div><h2>${esc(title)}</h2>${sub ? `<div class="section-sub">${esc(sub)}</div>` : ''}</div><div class="shelf-tools">${more ? `<a href="#/${more}" class="see-all">See all</a>` : ''}<button class="icon-btn small shelf-nav" data-action="shelf-prev" aria-label="Scroll back"><svg><use href="#i-back"/></svg></button><button class="icon-btn small shelf-nav" data-action="shelf-next" aria-label="Scroll forward"><svg class="flip"><use href="#i-back"/></svg></button></div></div><div class="shelf">${inner}</div></section>`;
+  return `<section class="section"><div class="section-head"><div>${more ? `<a class="sh-link" href="#/${more}"><h2>${esc(title)}<svg class="sh-chev"><use href="#i-back"/></svg></h2></a>` : `<h2>${esc(title)}</h2>`}${sub ? `<div class="section-sub">${esc(sub)}</div>` : ''}</div><div class="shelf-tools"><button class="icon-btn small shelf-nav" data-action="shelf-prev" aria-label="Scroll back"><svg><use href="#i-back"/></svg></button><button class="icon-btn small shelf-nav" data-action="shelf-next" aria-label="Scroll forward"><svg class="flip"><use href="#i-back"/></svg></button></div></div><div class="shelf">${inner}</div></section>`;
 }
 function emptyLib() {
   return `<div class="empty-state"><div class="empty-mark"><svg><use href="#i-note"/></svg></div>
@@ -1184,6 +1184,28 @@ function greeting() { const h = new Date().getHours(); return h < 5 ? 'Late nigh
 function mixName(k) { return ['Quran & Recitation', 'Talks & Lectures', 'Nasheeds'].includes(k) ? k : `${k} Mix`; }
 function hrefFor(ctx) { return ctx.route.replace(/^#\/?/, ''); }
 
+/** Apple Music's "Top Picks for You": tall cards, each with a small label above, the cover on top and the name on the cover's own color. */
+function pickCard({ href, label, title, sub, tracks }) {
+  const key = listKey(tracks.map(t => t.id), title);
+  const seen = new Set(), four = [];
+  for (const t of tracks) { const a = (t.artist || '').toLowerCase(); if (seen.has(a) || artOf(t) === PLACEHOLDER) continue; seen.add(a); four.push(t); if (four.length === 4) break; }
+  const c = (four[0] || tracks[0])?.colors || colorsOf(tracks);
+  const art = four.length >= 4 ? `<div class="mix-four">${four.map(t => `<img loading="lazy" decoding="async" src="${artOf(t)}" alt="">`).join('')}</div>` : `<img loading="lazy" decoding="async" src="${artOf(four[0] || tracks[0])}" alt="">`;
+  return `<div class="pick" data-href="${esc(href)}" style="${ambient(c)}"><div class="pick-label ellipsis">${esc(label)}</div>
+    <div class="pick-card"><div class="pick-art">${art}<button class="hover-play" data-play-list="${key}" data-i="0" data-ctx-route="${esc(href)}" aria-label="Play ${esc(title)}"><svg><use href="#i-play"/></svg></button></div>
+    <div class="pick-foot"><b class="ellipsis">${esc(title)}</b><span>${esc(sub || '')}</span></div></div></div>`;
+}
+function topPicks(dailies, smartCards, mixes, liked) {
+  const cards = [
+    ...dailies.slice(0, 4).map(m => pickCard({ href: 'daily/' + m.n, label: 'Made for You', title: `Daily Mix ${m.n}`, sub: m.sub, tracks: m.tracks })),
+    ...smartCards.slice(0, 2).map(([k, d, ts]) => pickCard({ href: 'smart/' + k, label: 'Updated for You', title: d.title, sub: d.desc, tracks: ts })),
+    ...(dailies.length ? [] : mixes.slice(0, 2).map(([k, ts]) => pickCard({ href: 'mix/' + k, label: 'Made for You', title: mixName(k), sub: count(ts.length), tracks: ts }))),
+    liked.length >= 3 ? pickCard({ href: 'liked', label: 'Your Favorites', title: 'Liked Songs', sub: count(liked.length), tracks: liked }) : '',
+  ].filter(Boolean);
+  if (!cards.length) return '';
+  return `<section class="section"><div class="section-head"><div><h2>Top Picks for You</h2></div><div class="shelf-tools"><button class="icon-btn small shelf-nav" data-action="shelf-prev" aria-label="Scroll back"><svg><use href="#i-back"/></svg></button><button class="icon-btn small shelf-nav" data-action="shelf-next" aria-label="Scroll forward"><svg class="flip"><use href="#i-back"/></svg></button></div></div><div class="shelf picks">${cards.join('')}</div></section>`;
+}
+
 VIEWS.home = () => {
   const all = visible();
   const f = 'all', head = homeHead();
@@ -1191,10 +1213,7 @@ VIEWS.home = () => {
   if (!all.length) return head + (f === 'all' && (books().size || S.quranSpot) ? homeFiltered('all') : emptyLib());
   const cur = current();
   const recent = SMART['recently-played'].get();
-  const hero = cur || recent[0] || [...all].sort(byAdded)[0];
-  S.heroId = hero?.id;
-  const resumeAt = cur && engine.el.paused ? (spotNow() > 5 ? spotNow() : 0) : 0;
-  const heroKey = listKey([hero.id], 'Home');
+  S.heroId = null;
   // recent places first, then fill with mixes and your own lists so the grid never looks empty
   const seenR = new Set(); const pad = [...dailyMixes().slice(0, 4).map((m, i) => ({ route: '#/daily/' + (i + 1), title: 'Daily Mix' })), { route: '#/liked', title: 'Liked Songs' }, ...Object.entries(SMART).filter(([k]) => k !== 'recently-played' && k !== 'never-played').map(([k, d]) => ({ route: '#/smart/' + k, title: d.title }))];
   let ctxTiles = [...S.ctxs, ...pad].filter(c => { const r = hrefFor(c); if (seenR.has(r)) return false; seenR.add(r); return true; }).map(c => ctxTile(c)).filter(Boolean).slice(0, 6);
@@ -1213,28 +1232,19 @@ VIEWS.home = () => {
   const discover = recent.length ? similar(recent.slice(0, 6), 12).map(id => T(id)).filter(t => (t.plays || 0) <= 1) : [];
   const discoverKey = listKey(discover.map(t => t.id), 'Discover');
   const moods = Object.entries(MOODS).map(([k, m]) => [k, m, moodList(k).length]).filter(x => x[2]);
-  const showHero = cur && playCtx(cur) === 'music';
   const cont = f === 'all' ? continueItems() : [];
   const bookShelf = f === 'all' && books().size ? shelf('Your Books', [...books()].slice(0, 10).map(bookTile).join(''), { more: 'books' }) : '';
   return `${head}
-  ${showHero ? `  <section class="hero live" style="${richAmbient(hero.colors)}">
-    <div class="hero-art" data-play-list="${heroKey}" data-i="0"><img src="${artOf(hero, 'full')}" alt=""></div>
-    <div class="hero-info"><div class="eyebrow">${cur ? '<span class="when-playing">Now Playing</span><span class="when-paused">Paused</span>' : recent.length ? 'Recently Played' : 'Recently Added'}</div>
-      <h1 class="ellipsis">${cur ? '<span class="eq hero-eq"><i></i><i></i><i></i></span>' : ''}${esc(hero.title)}</h1><div class="sub ellipsis">${esc(hero.artist)}${hero.album ? ' · ' + esc(hero.album) : ''}</div>
-      ${cur ? '<div class="hero-progress"><i id="hero-bar"></i></div>' : ''}
-      <div class="row-actions">${cur ? `<button class="btn primary" data-action="toggle"><span class="when-playing"><svg><use href="#i-pause"/></svg>Pause</span><span class="when-paused"><svg><use href="#i-play"/></svg>${resumeAt ? `Resume at ${fmt(resumeAt)}` : 'Resume'}</span></button>` : `<button class="btn primary" data-play-list="${heroKey}" data-i="0"><svg><use href="#i-play"/></svg>Play</button>`}
-      ${hero.kind === 'ayah' || hero.kind === 'surahrec' ? `<a class="btn ghost" href="#/quran/${hero.surah}"><svg><use href="#i-quran"/></svg>Open reader</a>` : hero.kind === 'episode' ? `<a class="btn ghost" href="${hero.showId === barrett.SHOW ? '#/english' : '#/show/' + hero.showId}"><svg><use href="#i-podcast"/></svg>Show</a>` : hero.kind === 'yt' ? `<a class="btn ghost" href="#/feysal/${hero.albumKey}"><svg><use href="#i-quran"/></svg>All recitations</a>` : `<button class="btn ghost" data-action="radio" data-id="${hero.id}"><svg><use href="#i-radio"/></svg>Song radio</button>`}</div></div>
-  </section>` : ''}
+  ${topPicks(dailies, smartCards, mixes, liked)}
   ${contRow(cont)}
   ${S.wantNew ? (() => { const got = wants().filter(w => w.arrived).sort((a, b) => b.arrived - a.arrived).slice(0, S.wantNew); return `<a class="check-banner want-banner" href="#/import/want"><div class="cb-stack">${got.slice(0, 3).map(w => `<img src="${esc(w.art)}" alt="">`).join('')}</div><div><b>${count(S.wantNew)} from your Want list ${S.wantNew === 1 ? 'is' : 'are'} here</b><span>${esc(got.slice(0, 2).map(w => w.title).join(', '))}${S.wantNew > 2 ? ' and more' : ''}</span></div><svg class="chev"><use href="#i-back"/></svg></a>`; })() : ''}
   ${(() => { const n = reviewList().length; return n ? `<a class="check-banner" href="#/review"><div class="cb-stack">${reviewList().slice(0, 3).map(t => `<img src="${artOf(t)}" alt="">`).join('')}</div><div><b>${count(n)} to check</b><span>Quick look at names Fof Music wasn’t sure about</span></div><svg class="chev"><use href="#i-back"/></svg></a>` : ''; })()}
   ${ctxTiles.length ? `<section class="section"><div class="section-head"><h2>Jump back in</h2></div><div class="tiles">${ctxTiles.join('')}</div></section>` : ''}
-  ${dailies.length ? shelf('Daily Mixes', dailies.map(mixCard).join('')) : ''}
   ${recent.length ? shelf('Recently Played', recent.slice(0, 16).map((t, i) => trackCard(t, recentKey, i)).join(''), { more: 'smart/recently-played' }) : ''}
   ${shelf('Made for You', [
-    ...smartCards.map(([k, d, ts]) => collCard({ href: 'smart/' + k, title: d.title, sub: d.desc, tracks: ts, badge: '<svg><use href="#i-spark"/></svg>' })),
-    ...mixes.map(([k, ts]) => collCard({ href: 'mix/' + k, title: mixName(k), sub: count(ts.length), tracks: ts })),
-    liked.length ? collCard({ href: 'liked', title: 'Liked Songs', sub: count(liked.length), tracks: liked }) : '',
+    ...smartCards.slice(2).map(([k, d, ts]) => collCard({ href: 'smart/' + k, title: d.title, sub: d.desc, tracks: ts, badge: '<svg><use href="#i-spark"/></svg>' })),
+    ...(dailies.length ? mixes : mixes.slice(2)).map(([k, ts]) => collCard({ href: 'mix/' + k, title: mixName(k), sub: count(ts.length), tracks: ts })),
+    liked.length && liked.length < 3 ? collCard({ href: 'liked', title: 'Liked Songs', sub: count(liked.length), tracks: liked }) : '',
   ].join(''))}
   ${bookShelf}
   ${moods.length ? `<section class="section"><div class="section-head"><div><h2>Moods</h2></div></div><div class="chips mood-chips">${moods.map(([k, m, n]) => `<button class="chip mood" data-href="mood/${k}">${esc(m.title)}<span>${n}</span></button>`).join('')}</div></section>` : ''}
@@ -3921,12 +3931,16 @@ function exportData() {
    ===================================================================== */
 // Small taps you can feel. Android uses vibrate; iPhone (iOS 18+) gives a tick when a switch control is toggled.
 const haptic = (() => {
-  if (navigator.vibrate) return () => { try { navigator.vibrate(8); } catch {} };
+  // the iPhone app has a real tap engine; Safari gets a tick from a hidden switch
+  const sl = window.__fofSleep = window.Capacitor?.isPluginAvailable?.('FofSleep') ? window.Capacitor.registerPlugin('FofSleep') : null;
+  if (navigator.vibrate && !sl) return () => { try { navigator.vibrate(8); } catch {} };
   const lab = document.createElement('label'); lab.setAttribute('aria-hidden', 'true');
   lab.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;left:-10px;top:0';
   const sw = document.createElement('input'); sw.type = 'checkbox'; sw.setAttribute('switch', ''); sw.tabIndex = -1;
   lab.appendChild(sw); document.body.appendChild(lab);
-  return () => { try { lab.click(); } catch {} };
+  const tick = () => { try { lab.click(); } catch {} };
+  if (sl) return () => { try { sl.haptic().catch(tick); } catch { tick(); } };
+  return tick;
 })();
 const HAPTIC = new Set(['toggle', 'next', 'prev', 'like-current', 'like', 'shuffle', 'repeat', 'play-track', 'close-now', 'open-now']);
 // AirPlay: Safari can hand the audio to an Apple TV, a Fire TV with AirPlay, or a speaker.
@@ -3940,6 +3954,7 @@ document.addEventListener('click', async e => {
   const playBtn = e.target.closest('[data-play-list]');
   const href = e.target.closest('[data-href]');
   if (e.target.closest('a[href^="#/"]') && !a) { if (e.target.closest('#now')) closeNow(); S.freshNav = true; return; }
+  if (playBtn && !a) haptic();
   if (a) {
     if (a.tagName !== 'INPUT') e.preventDefault();
     e.stopPropagation();
@@ -7156,7 +7171,7 @@ if (DESK) {
 /* =====================================================================
    Sleep: rain all night, an optional recitation first, and (on iPhone) a recording of the night
    ===================================================================== */
-const SLP = window.Capacitor?.isPluginAvailable?.('FofSleep') ? window.Capacitor.registerPlugin('FofSleep') : null;
+const SLP = window.__fofSleep ?? (window.Capacitor?.isPluginAvailable?.('FofSleep') ? window.Capacitor.registerPlugin('FofSleep') : null);
 const SL = { sounds: null, nights: null, status: null, clip: null, playingClip: '', dimT: 0, dimmed: false, web: null, under: null, preview: null, busy: false, loadedAt: 0, err: '' };
 const SL_UNTIL = [['wake', 'All night'], ['30', '30 min'], ['60', '1 hour'], ['120', '2 hours']];
 const SL_TINT = { 'soft-rain': ['#1b2b3b', '#2b4660'], 'rain-roof': ['#232a31', '#3a4652'], 'rain-drips': ['#18292a', '#2a4644'], 'thunder': ['#221f30', '#3b3554'] };
