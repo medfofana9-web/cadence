@@ -1,0 +1,192 @@
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--red:#fa2d48}
+body{background:#d9d9de;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#fff}
+.opt{padding:22px 0 30px;display:flex;flex-direction:column;align-items:center}
+.opt h1{font:700 26px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;color:#111;letter-spacing:-.4px}
+.opt h1 span{display:inline-block;background:#111;color:#fff;border-radius:8px;padding:2px 10px;margin-right:10px;font-size:22px}
+.opt p.sub{color:#555;font-size:14px;margin:4px 0 14px}
+.row{display:flex;gap:30px;zoom:.8}
+.lbl{color:#333;font-size:15px;font-weight:600;text-align:center;margin-top:10px}
+.phone{width:390px;height:844px;border-radius:52px;overflow:hidden;position:relative;background:#000;box-shadow:0 0 0 10px #1b1b1d,0 0 0 11px #3a3a3c,0 30px 60px rgba(0,0,0,.35)}
+.phone.light{background:#fff;color:#000}
+.sb{position:absolute;top:0;left:0;right:0;height:54px;display:flex;align-items:center;justify-content:space-between;padding:6px 34px 0 46px;font:600 17px/1 -apple-system,sans-serif;z-index:20}
+.sb .di{position:absolute;left:50%;top:11px;width:124px;height:36px;margin-left:-62px;background:#000;border-radius:20px}
+.sb svg{height:13px}
+.home-ind{position:absolute;bottom:8px;left:50%;width:140px;height:5px;margin-left:-70px;border-radius:3px;background:rgba(255,255,255,.9);z-index:30}
+.light .home-ind{background:#000}
+/* now playing */
+.np-bg{position:absolute;inset:-80px;background-size:cover;background-position:center;filter:blur(70px) saturate(1.5) brightness(.75);transform:scale(1.2)}
+.np-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05),rgba(0,0,0,.35))}
+.np{position:absolute;inset:0;padding:62px 22px 0;display:flex;flex-direction:column}
+.grab{width:38px;height:5px;border-radius:3px;background:rgba(255,255,255,.45);margin:0 auto 26px}
+.art{width:346px;height:346px;border-radius:12px;background-size:cover;background-position:center;box-shadow:0 22px 50px rgba(0,0,0,.45);margin:0 auto}
+.np-meta{display:flex;align-items:center;margin-top:40px;gap:10px}
+.np-meta .t{flex:1;min-width:0}
+.np-meta b{display:block;font-size:21px;font-weight:600;letter-spacing:-.3px}
+.np-meta i{display:block;font-style:normal;font-size:20px;color:rgba(255,255,255,.62);letter-spacing:-.3px;margin-top:1px}
+.gc{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.16);display:grid;place-items:center}
+.gc svg{width:17px;height:17px;fill:#fff}
+.scrub{margin-top:26px}
+.track{height:7px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden}
+.track i{display:block;height:100%;width:38%;background:rgba(255,255,255,.78)}
+.times{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:12px;font-weight:600;color:rgba(255,255,255,.5);font-variant-numeric:tabular-nums}
+.badge{font-size:10px;font-weight:700;letter-spacing:.2px;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,.14);color:rgba(255,255,255,.75)}
+.ctrls{display:flex;justify-content:space-between;align-items:center;padding:0 42px;margin-top:26px}
+.ctrls svg{fill:#fff}
+.vol{display:flex;align-items:center;gap:12px;margin-top:38px}
+.vol svg{width:16px;height:16px;fill:rgba(255,255,255,.55)}
+.vol .track{flex:1}
+.vol .track i{width:62%}
+.bot{display:flex;justify-content:space-between;padding:0 38px;margin-top:34px}
+.bot svg{width:24px;height:24px;fill:rgba(255,255,255,.7)}
+/* lock-card variant */
+.card{margin-top:34px;border-radius:30px;background:rgba(255,255,255,.14);backdrop-filter:blur(30px);border:1px solid rgba(255,255,255,.18);padding:18px 18px 16px;text-align:center}
+.card b{display:block;font-size:19px;font-weight:600}
+.card i{display:block;font-style:normal;font-size:18px;color:rgba(255,255,255,.6);margin-top:2px}
+.card .scrub{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:12px;font-weight:600;color:rgba(255,255,255,.55);font-variant-numeric:tabular-nums}
+.card .scrub .track{flex:1;height:6px}
+.card .ctrls{padding:0 4px;margin-top:16px}
+.card .ctrls svg.sm{fill:rgba(255,255,255,.6)}
+.chips{display:flex;justify-content:center;gap:26px;margin-top:26px}
+.chips span{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;font-weight:600;color:rgba(255,255,255,.7)}
+.chips span em{width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,.14);display:grid;place-items:center;border:1px solid rgba(255,255,255,.12)}
+.chips svg{width:22px;height:22px;fill:#fff}
+/* main screens */
+.scr{position:absolute;inset:0;padding:54px 0 0;overflow:hidden}
+.lt{display:flex;justify-content:space-between;align-items:flex-end;padding:12px 20px 0}
+.lt h2{font-size:34px;font-weight:700;letter-spacing:.2px}
+.av{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#8e8e93,#48484a);display:grid;place-items:center;font-size:13px;font-weight:600;color:#fff;margin-bottom:5px}
+.sh{display:flex;align-items:center;gap:4px;padding:0 20px;margin:24px 0 10px;font-size:22px;font-weight:700;letter-spacing:-.2px}
+.sh svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:3;opacity:.45}
+.hs{display:flex;gap:12px;padding:0 20px;overflow:hidden}
+.pick{flex:none;width:254px}
+.pick .k{font-size:13px;color:rgba(255,255,255,.55);font-weight:500;margin-bottom:6px}
+.light .pick .k{color:rgba(0,0,0,.5)}
+.pick .c{width:254px;height:330px;border-radius:12px;position:relative;overflow:hidden}
+.pick .c .top{position:absolute;inset:0;background-size:cover;background-position:center}
+.pick .c .foot{position:absolute;left:0;right:0;bottom:0;padding:58px 14px 14px;font-size:13px;line-height:1.35;color:rgba(255,255,255,.85)}
+.pick .c .foot b{display:block;font-size:15px;color:#fff;margin-bottom:2px}
+.sq{flex:none;width:166px}
+.sq .c{width:166px;height:166px;border-radius:10px;background-size:cover;background-position:center;position:relative;overflow:hidden}
+.sq b{display:block;font-size:13px;font-weight:500;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sq i{display:block;font-style:normal;font-size:13px;color:rgba(255,255,255,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.light .sq i{color:rgba(0,0,0,.5)}
+.mix{position:absolute;inset:0;padding:12px;display:flex;flex-direction:column;justify-content:space-between}
+.mix .lg{font-size:10px;font-weight:800;letter-spacing:.3px;opacity:.9}
+.mix .nm{font-size:22px;font-weight:800;line-height:1.02;letter-spacing:-.4px}
+.big .mix{padding:16px}.big .mix .nm{font-size:34px}
+/* library */
+.lib{margin-top:14px}
+.lib a{display:flex;align-items:center;gap:14px;padding:0 20px;height:50px;color:inherit;text-decoration:none;font-size:20px;letter-spacing:-.3px}
+.lib a svg.i{width:24px;height:24px;fill:var(--red);flex:none}
+.lib a span{flex:1;height:50px;display:flex;align-items:center;border-bottom:.5px solid rgba(255,255,255,.14)}
+.light .lib a span{border-color:rgba(0,0,0,.12)}
+.lib a svg.ch{width:9px;height:14px;fill:none;stroke:rgba(255,255,255,.35);stroke-width:2.4;margin-left:-20px}
+.light .lib a svg.ch{stroke:rgba(0,0,0,.28)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 14px;padding:0 20px}
+.grid .sq,.grid .sq .c{width:auto}.grid .sq .c{height:168px}
+/* dock */
+.dock{position:absolute;left:12px;right:12px;bottom:26px;z-index:25}
+.mini{height:52px;border-radius:26px;display:flex;align-items:center;gap:11px;padding:0 16px 0 8px;margin:0 6px 8px;background:rgba(40,40,44,.72);backdrop-filter:blur(24px) saturate(1.6);border:.5px solid rgba(255,255,255,.12);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.light .mini{background:rgba(250,250,252,.78);border-color:rgba(0,0,0,.08);box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.mini .a{width:36px;height:36px;border-radius:7px;background-size:cover}
+.mini .m{flex:1;min-width:0;font-size:14px;font-weight:600}
+.mini .m i{display:block;font-style:normal;font-weight:400;font-size:13px;opacity:.6}
+.mini svg{width:22px;height:22px;fill:currentColor}
+.tabs{display:flex;gap:10px;align-items:center}
+.tb{flex:1;height:62px;border-radius:31px;display:flex;justify-content:space-around;align-items:center;padding:0 6px;background:rgba(30,30,33,.7);backdrop-filter:blur(24px) saturate(1.6);border:.5px solid rgba(255,255,255,.12);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.light .tb,.light .ts{background:rgba(250,250,252,.8);border-color:rgba(0,0,0,.08);box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.tb span{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;font-weight:600;color:rgba(255,255,255,.88);width:60px;height:54px;justify-content:center;border-radius:27px}
+.light .tb span{color:rgba(0,0,0,.8)}
+.tb span svg{width:24px;height:24px;fill:currentColor}
+.tb span.on{color:var(--red);background:rgba(255,255,255,.1)}
+.light .tb span.on{background:rgba(0,0,0,.06)}
+.ts{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:rgba(30,30,33,.7);backdrop-filter:blur(24px);border:.5px solid rgba(255,255,255,.12)}
+.ts svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.fade{position:absolute;left:0;right:0;bottom:0;height:200px;background:linear-gradient(180deg,rgba(0,0,0,0),#000 70%);z-index:24}
+.light .fade{background:linear-gradient(180deg,rgba(255,255,255,0),#fff 70%)}
+/* option B home wash */
+.wash{position:absolute;left:-60px;right:-60px;top:-60px;height:480px;background-size:cover;background-position:center;filter:blur(80px) saturate(1.4) brightness(.6);opacity:.9}
+.wash2{position:absolute;left:0;right:0;top:0;height:520px;background:linear-gradient(180deg,rgba(0,0,0,0) 30%,#000 100%)}
+.glass .pick .c{border:1px solid rgba(255,255,255,.14)}
+</style>
+<div id="root"></div>
+<script>
+const COVER='data:image/jpeg;base64,__COVER__';
+const I={
+ star:'<svg viewBox="0 0 24 24"><path d="M12 3.2l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3.1-5.4 3.1 1.2-6L3.3 9.5l6.1-.7z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+ more:'<svg viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></svg>',
+ prev:(w)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24"><path d="M22.5 6.9c0-.96-1.04-1.56-1.87-1.08l-8.13 4.7V6.9c0-.96-1.04-1.56-1.87-1.08L1.57 11.06c-.83.48-.83 1.68 0 2.16l9.06 5.24c.83.48 1.87-.12 1.87-1.08v-3.62l8.13 4.7c.83.48 1.87-.12 1.87-1.08z"/></svg>`,
+ next:(w)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24"><path d="M1.5 6.9c0-.96 1.04-1.56 1.87-1.08l8.13 4.7V6.9c0-.96 1.04-1.56 1.87-1.08l9.06 5.24c.83.48.83 1.68 0 2.16l-9.06 5.24c-.83.48-1.87-.12-1.87-1.08v-3.62l-8.13 4.7c-.83.48-1.87-.12-1.87-1.08z"/></svg>`,
+ pause:(w)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24"><rect x="5" y="3" width="4.6" height="18" rx="1.3"/><rect x="14.4" y="3" width="4.6" height="18" rx="1.3"/></svg>`,
+ play:(w)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24"><path d="M7 4.6c0-1.1 1.2-1.8 2.2-1.2l10.9 6.6c.95.58.95 1.94 0 2.5L9.2 19.1c-1 .6-2.2-.1-2.2-1.2z"/></svg>`,
+ volLo:'<svg viewBox="0 0 24 24"><path d="M5 9.2h3.2L13 5v14l-4.8-4.2H5a1 1 0 0 1-1-1V10.2a1 1 0 0 1 1-1z"/></svg>',
+ volHi:'<svg viewBox="0 0 24 24"><path d="M3 9.2h3.2L11 5v14l-4.8-4.2H3a1 1 0 0 1-1-1V10.2a1 1 0 0 1 1-1z"/><path d="M14.5 8.6a4.6 4.6 0 0 1 0 6.8M17.4 6a8.3 8.3 0 0 1 0 12" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.8" stroke-linecap="round"/></svg>',
+ lyrics:'<svg viewBox="0 0 24 24"><path d="M5 3.5h14a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-8.6L6 21.1c-.5.4-1.1 0-1.1-.6v-3A2.5 2.5 0 0 1 2.5 15V6A2.5 2.5 0 0 1 5 3.5zm3 5.3c-.9 0-1.6.7-1.6 1.6 0 .8.6 1.5 1.4 1.6-.2.7-.7 1.2-1.4 1.5l.4.8c1.8-.6 2.9-1.9 2.9-3.6 0-1.1-.7-1.9-1.7-1.9zm5 0c-.9 0-1.6.7-1.6 1.6 0 .8.6 1.5 1.4 1.6-.2.7-.7 1.2-1.4 1.5l.4.8c1.8-.6 2.9-1.9 2.9-3.6 0-1.1-.7-1.9-1.7-1.9z" fill-rule="evenodd"/></svg>',
+ air:'<svg viewBox="0 0 24 24"><path d="M5.4 17.2a9.2 9.2 0 1 1 13.2 0l-1.3-1.3a7.4 7.4 0 1 0-10.6 0zm2.9-2.7a5.2 5.2 0 1 1 7.4 0l-1.3-1.3a3.4 3.4 0 1 0-4.8 0z"/><path d="M11.2 14.6c.4-.5 1.2-.5 1.6 0l4 4.9c.5.6.1 1.5-.8 1.5H8c-.9 0-1.3-.9-.8-1.5z"/></svg>',
+ list:'<svg viewBox="0 0 24 24"><circle cx="4.3" cy="6" r="1.6"/><circle cx="4.3" cy="12" r="1.6"/><circle cx="4.3" cy="18" r="1.6"/><rect x="8.3" y="5.1" width="13" height="1.8" rx=".9"/><rect x="8.3" y="11.1" width="13" height="1.8" rx=".9"/><rect x="8.3" y="17.1" width="13" height="1.8" rx=".9"/></svg>',
+ chev:'<svg viewBox="0 0 10 16"><path d="M2 2l6 6-6 6"/></svg>',
+ home:'<svg viewBox="0 0 24 24"><path d="M3.2 10.4 12 3.2l8.8 7.2v9.4c0 .7-.5 1.2-1.2 1.2H15v-5.8H9V21H4.4c-.7 0-1.2-.5-1.2-1.2z"/></svg>',
+ disc:'<svg viewBox="0 0 24 24"><path d="M11 2.8l1.9 5.1 5.1 1.9-5.1 1.9L11 16.8l-1.9-5.1L4 9.8l5.1-1.9zM18 14.5l.95 2.55L21.5 18l-2.55.95L18 21.5l-.95-2.55L14.5 18l2.55-.95z"/></svg>',
+ libt:'<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="3.4" height="17" rx="1.1"/><rect x="9" y="3.5" width="3.4" height="17" rx="1.1"/><path d="M14.6 5.1l3.2-.9a1 1 0 0 1 1.25.7l3.4 13.6a1 1 0 0 1-.7 1.2l-3.2.85a1 1 0 0 1-1.2-.7L13.9 6.3a1 1 0 0 1 .7-1.2z"/></svg>',
+ book:'<svg viewBox="0 0 24 24"><path d="M6.5 3h11A1.5 1.5 0 0 1 19 4.5v13.2c0 .4-.3.7-.7.7H7.2a1.2 1.2 0 0 0 0 2.4h11.1c.4 0 .7.3.7.7s-.3.5-.7.5H7.2A2.7 2.7 0 0 1 4.5 19.3V5A2 2 0 0 1 6.5 3z"/></svg>',
+ quran:'<svg viewBox="0 0 24 24"><path d="M11.2 5.9C9.1 4.5 6.3 4 3.3 4.4c-.5.07-.8.48-.8.97v12.4c0 .6.53 1.06 1.12.98 2.7-.36 5.2.05 7.08 1.33.18.12.3.06.3-.15V6.5c0-.24-.1-.47-.3-.6zm1.6 0c2.1-1.4 4.9-1.9 7.9-1.5.5.07.8.48.8.97v12.4c0 .6-.53 1.06-1.12.98-2.7-.36-5.2.05-7.08 1.33-.18.12-.3.06-.3-.15V6.5c0-.24.1-.47.3-.6z"/></svg>',
+ search:'<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.3"/><path d="m15.3 15.3 5 5"/></svg>',
+ pl:'<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4.5" width="12" height="2" rx="1"/><rect x="3" y="9.5" width="12" height="2" rx="1"/><rect x="3" y="14.5" width="7.5" height="2" rx="1"/><path d="M19 4.5v9.6a2.9 2.9 0 1 1-2-2.75V4.5z"/></svg>',
+ artist:'<svg class="i" viewBox="0 0 24 24"><path d="M12.5 3.2a4 4 0 0 1 4.3 4.3l-4.6-4.3zm-1.6.4 5.5 5.2-5.9 6.1-1.3-1.3-4.7 5.3a1.4 1.4 0 0 1-2-2l5.3-4.7-1.3-1.3z"/></svg>',
+ album:'<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3.5"/><circle cx="12" cy="12" r="4.6" fill="#000"/><circle cx="12" cy="12" r="1.4"/></svg>',
+ note:'<svg class="i" viewBox="0 0 24 24"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.2l12-2.4v12.7a3 3 0 1 1-2-2.83V7.4l-8 1.6z"/></svg>',
+ bookI:'<svg class="i" viewBox="0 0 24 24"><path d="M6.5 3h11A1.5 1.5 0 0 1 19 4.5v13.2c0 .4-.3.7-.7.7H7.2a1.2 1.2 0 0 0 0 2.4h11.1c.4 0 .7.3.7.7s-.3.5-.7.5H7.2A2.7 2.7 0 0 1 4.5 19.3V5A2 2 0 0 1 6.5 3z"/></svg>',
+ dl:'<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v8.2m0 0-3.3-3.3m3.3 3.3 3.3-3.3" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+const SB=(dark=true)=>`<div class="sb" style="color:${dark?'#fff':'#000'}"><span>2:53</span><div class="di"></div><span style="display:flex;gap:6px;align-items:center"><svg viewBox="0 0 18 12" width="18"><rect x="0" y="8" width="3" height="4" rx=".8" fill="currentColor"/><rect x="5" y="5.5" width="3" height="6.5" rx=".8" fill="currentColor"/><rect x="10" y="3" width="3" height="9" rx=".8" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx=".8" fill="currentColor" opacity=".35"/></svg><span style="font-size:15px">5G</span><svg viewBox="0 0 27 13" width="27"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="11" height="9" rx="2" fill="currentColor"/><rect x="24.5" y="4.5" width="1.6" height="4" rx=".8" fill="currentColor" opacity=".4"/></svg></span></div>`;
+const mixes={
+ fav:['linear-gradient(150deg,#ff5e7e,#c2185b 55%,#6a0f3a)','Favorites<br>Mix'],
+ disc:['linear-gradient(150deg,#5b7cfa,#3b2bb5 55%,#1a1150)','Discovery<br>Mix'],
+ chill:['linear-gradient(150deg,#4fd1c5,#1f7a8c 55%,#0d3340)','Chill<br>Mix'],
+ replay:['linear-gradient(150deg,#ffb347,#f26b21 55%,#7a2a0c)','Replay<br>2026'],
+ quran:['linear-gradient(150deg,#3aa76d,#11603f 55%,#06291b)','Quran<br>Daily'],
+ lect:['linear-gradient(150deg,#c9a46a,#7a5a2c 55%,#2e210f)','Stories of<br>the Prophets'],
+ rain:['linear-gradient(150deg,#7d8ba8,#3b4660 55%,#151a26)','Rain for<br>Sleep'],
+};
+const mixC=(k,big)=>`<div class="mix"><div class="lg">FOF MUSIC</div><div class="nm">${mixes[k][1]}</div></div>`;
+const sqC=(k,t,s)=>k==='cover'?`<div class="sq"><div class="c" style="background-image:url(${COVER})"></div><b>${t}</b><i>${s}</i></div>`:`<div class="sq"><div class="c" style="background:${mixes[k][0]}">${mixC(k)}</div><b>${t}</b><i>${s}</i></div>`;
+
+function npApple(){return `<div class="phone"><div class="np-bg" style="background-image:url(${COVER})"></div><div class="np-shade"></div>${SB()}<div class="np"><div class="grab"></div><div class="art" style="background-image:url(${COVER})"></div>
+<div class="np-meta"><div class="t"><b>Ijo (Laba Laba)</b><i>Crayon</i></div><div class="gc">${I.star}</div><div class="gc">${I.more}</div></div>
+<div class="scrub"><div class="track"><i></i></div><div class="times"><span>1:13</span><span class="badge">LOSSLESS</span><span>-1:53</span></div></div>
+<div class="ctrls">${I.prev(40)}${I.pause(46)}${I.next(40)}</div>
+<div class="vol">${I.volLo}<div class="track"><i></i></div>${I.volHi}</div>
+<div class="bot">${I.lyrics}${I.air}${I.list}</div></div><div class="home-ind"></div></div>`}
+function npCard(){return `<div class="phone"><div class="np-bg" style="background-image:url(${COVER})"></div><div class="np-shade"></div>${SB()}<div class="np"><div class="grab"></div><div class="art" style="background-image:url(${COVER})"></div>
+<div class="card"><b>Ijo (Laba Laba)</b><i>Crayon</i><div class="scrub"><span>1:13</span><div class="track"><i></i></div><span>-1:53</span></div>
+<div class="ctrls"><svg class="sm" width="24" height="24" viewBox="0 0 24 24"><path d="M12 3.2l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3.1-5.4 3.1 1.2-6L3.3 9.5l6.1-.7z" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="1.8" stroke-linejoin="round"/></svg>${I.prev(36)}${I.pause(42)}${I.next(36)}<svg class="sm" width="24" height="24" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></svg></div></div>
+<div class="chips"><span><em>${I.lyrics}</em>Lyrics</span><span><em>${I.air}</em>AirPlay</span><span><em>${I.list}</em>Up Next</span></div>
+</div><div class="home-ind"></div></div>`}
+function dock(light){return `<div class="fade"></div><div class="dock"><div class="mini"><div class="a" style="background-image:url(${COVER})"></div><div class="m">Ijo (Laba Laba)<i>Crayon</i></div>${I.pause(22)}${I.next(24)}</div>
+<div class="tabs"><div class="tb"><span class="${'home'===dock.on?'on':''}">${I.home}Home</span><span>${I.disc}Discover</span><span class="${'lib'===dock.on?'on':''}">${I.libt}Library</span><span>${I.book}Books</span><span>${I.quran}Quran</span></div><div class="ts" style="color:${light?'#000':'#fff'}">${I.search}</div></div></div>`}
+function home(light,glass){dock.on='home';return `<div class="phone ${light?'light':''} ${glass?'glass':''}">${glass?`<div class="wash" style="background-image:url(${COVER})"></div><div class="wash2"></div>`:''}${SB(!light)}<div class="scr" style="position:absolute">
+<div class="lt"><h2>Home</h2><div class="av">MF</div></div>
+<div class="sh">Top Picks for You</div>
+<div class="hs"><div class="pick"><div class="k">Made for You</div><div class="c big" style="background:${mixes.fav[0]}"><div class="mix"><div class="lg">FOF MUSIC</div><div class="nm">Favorites<br>Mix</div></div><div class="foot"><b>Favorites Mix</b>Crayon, Rema, Asake, Ayra Starr and more</div></div></div>
+<div class="pick"><div class="k">Featuring Crayon</div><div class="c"><div class="top" style="background-image:url(${COVER})"></div><div class="foot" style="background:linear-gradient(180deg,rgba(0,0,0,0),rgba(40,20,30,.85))"><b>Ijo (Laba Laba)</b>Crayon · Single</div></div></div></div>
+<div class="sh">Recently Played ${I.chev}</div>
+<div class="hs">${sqC('cover','Ijo (Laba Laba)','Crayon')}${sqC('quran','Quran Daily','Al-Baqarah')}${sqC('lect','Stories of the Prophets','Muslim Central')}</div>
+</div>${dock(light)}<div class="home-ind"></div></div>`}
+function lib(light){dock.on='lib';const ch=`<svg class="ch" viewBox="0 0 10 16"><path d="M2 2l6 6-6 6"/></svg>`;return `<div class="phone ${light?'light':''}">${SB(!light)}<div class="scr" style="position:absolute">
+<div class="lt"><h2>Library</h2><div class="av">MF</div></div>
+<div class="lib"><a>${I.pl}<span>Playlists</span>${ch}</a><a>${I.artist}<span>Artists</span>${ch}</a><a>${I.album.replace('fill="#000"',light?'fill="#fff"':'fill="#000"')}<span>Albums</span>${ch}</a><a>${I.note}<span>Songs</span>${ch}</a><a>${I.bookI}<span>Audiobooks</span>${ch}</a><a>${I.dl.replace('stroke="#000"',light?'stroke="#fff"':'stroke="#000"')}<span>Downloaded</span>${ch}</a></div>
+<div class="sh">Recently Added</div>
+<div class="grid">${sqC('cover','Ijo (Laba Laba) - Single','Crayon')}${sqC('chill','Chill Mix','Fof Music')}${sqC('rain','Rain for Sleep','Sleep')}${sqC('replay','Replay 2026','Fof Music')}</div>
+</div>${dock(light)}<div class="home-ind"></div></div>`}
+const P=(lbl,html)=>`<div><div>${html}</div><div class="lbl">${lbl}</div></div>`;
+const OPTS={
+ A:{t:'Apple Music, dark',s:'Exactly how Apple Music looks today: art-colored player, plain white controls, glass tab bar and mini player.',ph:[P('Now Playing',npApple()),P('Home',home(false)),P('Library',lib(false))]},
+ B:{t:'Lock Screen glass',s:'Built from your screenshot: the controls sit in a frosted glass card, and Home picks up the colors of what\'s playing.',ph:[P('Now Playing',npCard()),P('Home',home(false,true)),P('Library',lib(false))]},
+ C:{t:'Apple Music, light',s:'Same as A, with Apple Music\'s white look for Home and Library. The player stays in the art colors, like Apple\'s.',ph:[P('Now Playing',npApple()),P('Home',home(true)),P('Library',lib(true))]},
+};
+const want=['A','B','C'];
+document.getElementById('root').innerHTML=want.map(k=>`<section class="opt" id="o${k}"><h1><span>${k}</span>${OPTS[k].t}</h1><p class="sub">${OPTS[k].s}</p><div class="row">${OPTS[k].ph.join('')}</div></section>`).join('');
+
+</script>
