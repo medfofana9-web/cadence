@@ -2213,7 +2213,7 @@ html,body,#backdrop{background:#000}
 .pick-art{position:relative;aspect-ratio:1;overflow:hidden;background:var(--surface-2)}
 .pick-art>img{width:100%;height:100%;object-fit:cover;display:block}
 .pick-art .hover-play{position:absolute;right:10px;bottom:10px}
-.pick-foot{display:flex;flex-direction:column;gap:3px;padding:12px 14px 14px;min-height:76px;color:#fff;
+.pick-foot{display:flex;flex-direction:column;gap:3px;padding:12px 14px 14px;height:86px;overflow:hidden;color:#fff;
   background:linear-gradient(180deg,color-mix(in srgb,var(--amb-base,#2a2a30) 92%,#000),color-mix(in srgb,var(--amb-base,#2a2a30) 70%,#000))}
 .pick-foot b{font-size:16px;font-weight:700;letter-spacing:-.01em}
 .pick-foot span{font-size:13px;line-height:1.3;color:rgba(255,255,255,.72);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
