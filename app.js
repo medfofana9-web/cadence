@@ -45,7 +45,7 @@ const DEFAULTS = {
   autoplay: true, accent: 'fof', autoFix: true, askUnsure: false, autoOffline: true, volume: 1, theme: 'dark', density: 'comfortable', reduceMotion: false,
   crossfade: 0, gapless: true, flowBlend: true, eq: 'off', eqGains: [0, 0, 0, 0, 0], leveling: true, hideExplicit: false, keepHistory: true, songSort: 'added', songDir: -1,
 };
-const ACCENTS = { fof: ['#ff2e3e', '255,46,62', '#ffffff'], coral: ['#ff6a4d', '255,106,77', '#1a0703'], amber: ['#f5b041', '245,176,65', '#1d1302'], sky: ['#5ab4ff', '90,180,255', '#03121f'], mint: ['#4fd1a1', '79,209,161', '#02180f'], lilac: ['#b69cff', '182,156,255', '#120a24'], rose: ['#ff5c8a', '255,92,138', '#22040f'] };
+const ACCENTS = { fof: ['#fa2d48', '250,45,72', '#ffffff'], coral: ['#ff6a4d', '255,106,77', '#1a0703'], amber: ['#f5b041', '245,176,65', '#1d1302'], sky: ['#5ab4ff', '90,180,255', '#03121f'], mint: ['#4fd1a1', '79,209,161', '#02180f'], lilac: ['#b69cff', '182,156,255', '#120a24'], rose: ['#ff5c8a', '255,92,138', '#22040f'] };
 const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1c1c1f"/><path d="M42 66a7 7 0 1 1-4-6.3V36l22-4.5v28.8a7 7 0 1 1-4-6.3V40.6l-14 2.9z" fill="#3a3a3f"/></svg>');
 const DAY = 86400000;
 /** Podcast episodes and Quran recitations play through the same player as songs but aren't part of your library. */
@@ -207,7 +207,7 @@ function applySettings() {
   r.dataset.theme = S.settings.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : S.settings.theme;
   r.dataset.density = S.settings.density;
   r.dataset.motion = S.settings.reduceMotion ? 'reduce' : 'full';
-  document.querySelector('meta[name=theme-color]').content = r.dataset.theme === 'light' ? '#f6f5f3' : '#09090a';
+  document.querySelector('meta[name=theme-color]').content = r.dataset.theme === 'light' ? '#f6f5f3' : '#000000';
 }
 let quotaShown = 0;
 function quotaWarning() { if (Date.now() - quotaShown < 10000) return; quotaShown = Date.now(); toast('This device is out of space for Fof Music. Remove some songs or free up storage.'); }
@@ -1186,7 +1186,7 @@ function hrefFor(ctx) { return ctx.route.replace(/^#\/?/, ''); }
 
 VIEWS.home = () => {
   const all = visible();
-  const f = S.homeF || 'all', head = homeHead(f);
+  const f = 'all', head = homeHead();
   if (f !== 'all' && f !== 'music') return head + homeFiltered(f);
   if (!all.length) return head + (f === 'all' && (books().size || S.quranSpot) ? homeFiltered('all') : emptyLib());
   const cur = current();
@@ -1242,15 +1242,25 @@ VIEWS.home = () => {
   ${discover.length >= 3 ? shelf('Rediscover', discover.map((t, i) => trackCard(t, discoverKey, i)).join('')) : ''}
   ${shelf('Recently Added', added.map((t, i) => trackCard(t, addedKey, i)).join(''), { more: 'songs' })}
   ${favArtists.length ? shelf(hasTaste ? 'Favorite Artists' : 'Artists', favArtists.map(([a]) => { const ts = groups('artist').get(a) || []; return collCard({ href: 'artist/' + a, title: a, sub: count(ts.length), tracks: ts, round: true, img: artistImg(ts, a) }); }).join(''), { more: 'artists' }) : ''}
+  ${exploreGrid()}
   ${S.log.length >= 5 ? `<a class="insights-link" href="#/replay"><svg><use href="#i-chart"/></svg><div><b>Replay</b><span>${hours(S.log.reduce((a, e) => a + (e.s || 0), 0))} listened</span></div><svg class="chev"><use href="#i-back"/></svg></a>` : ''}`;
 };
 const HOME_F = [['all', 'All'], ['music', 'Music'], ['podcasts', 'Podcasts'], ['books', 'Books'], ['quran', 'Quran']];
 function firstName() { const n = S.settings.name || S.user?.user_metadata?.full_name || S.user?.user_metadata?.name || ''; return String(n).trim().split(/\s+/)[0] || ''; }
-function homeHead(f) {
-  const nm = firstName(), day = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  return `<div class="page-head home-head"><div><div class="home-date">${esc(day)}</div><h1>${greeting()}${nm ? ', ' + esc(nm) : ''}</h1></div>
-    <div class="home-acts"><a class="btn drive-btn" href="#/sleep" aria-label="Sleep"><svg><use href="#i-moon"/></svg><span>Sleep</span></a><a class="btn drive-btn" href="#/drive" aria-label="Drive mode"><svg><use href="#i-car"/></svg><span>Drive</span></a></div></div>
-  <div class="chips home-chips" role="tablist"><button class="chip flow-chip" data-action="flow-options" aria-label="Choose a FOF Flow mix">${icon('play')}Flow</button>${HOME_F.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" role="tab" aria-selected="${f === k}" data-action="home-f" data-id="${k}">${l}</button>`).join('')}</div>`;
+function homeHead() {
+  return `<div class="page-head home-head am-head"><h1>Home</h1>${avatarLink()}</div>`;
+}
+/** Round initials button in the top corner, like Apple Music's account button. Opens Settings. */
+function avatarLink() {
+  const n = String(S.settings.name || S.user?.user_metadata?.full_name || S.user?.user_metadata?.name || '').trim();
+  const ini = n ? n.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() : String(S.user?.email || '').slice(0, 1).toUpperCase();
+  return `<a class="am-avatar" href="#/settings" aria-label="Settings">${ini ? esc(ini) : '<svg><use href="#i-gear"/></svg>'}</a>`;
+}
+/** Apple-style "More to Explore": the extras that used to sit in the Home header. */
+function exploreGrid() {
+  const it = (attrs, ic, label) => `<${attrs.startsWith('href') ? 'a' : 'button'} class="am-explore-i" ${attrs}><svg><use href="#i-${ic}"/></svg><span>${label}</span><svg class="chev"><use href="#i-back"/></svg></${attrs.startsWith('href') ? 'a' : 'button'}>`;
+  return `<section class="section"><div class="section-head"><h2>More to Explore</h2></div><div class="am-explore">
+    ${it('data-action="flow-options"', 'play', 'FOF Flow')}${it('href="#/podcasts"', 'podcast', 'Podcasts')}${it('href="#/sleep"', 'moon', 'Sleep')}${it('href="#/drive"', 'car', 'Drive')}</div></section>`;
 }
 function flowCard(seed) {
   const h = new Date().getHours(), when = h < 5 ? 'late night' : h < 12 ? 'this morning' : h < 17 ? 'this afternoon' : 'tonight';
@@ -1685,8 +1695,8 @@ VIEWS.library = () => {
   const pls = [...S.playlists.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const row = (href, icon, label, n) => `<a class="lib-row" href="#/${href}"><svg><use href="#i-${icon}"/></svg><span>${label}</span><span class="muted">${n ?? ''}</span><svg class="chev"><use href="#i-back"/></svg></a>`;
   const smarts = Object.entries(SMART).filter(([, d]) => !d.moment).map(([k, d]) => [k, d, d.get(visible())]).filter(x => x[2].length);
-  return `<div class="page-head"><h1>Library</h1><a class="icon-btn" href="#/settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></a></div>
-    <div class="lib-rows">${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${row('songs', 'note', 'Songs', visible().length)}${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
+  return `<div class="page-head am-head"><h1>Library</h1>${avatarLink()}</div>
+    <div class="lib-rows">${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('songs', 'note', 'Songs', visible().length)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
     ${recentAlbumsShelf()}
     ${momentShelf()}
     <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions">${S.playlists.size ? '' : '<a class="see-all" data-action="pick-playlists">Import from Apple Music</a>'}<a class="see-all" data-action="new-playlist">New playlist</a></div></div>
