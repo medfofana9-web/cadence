@@ -60,22 +60,22 @@ body{background:#d9d9de;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Tex
 .sh{display:flex;align-items:center;gap:4px;padding:0 20px;margin:24px 0 10px;font-size:22px;font-weight:700;letter-spacing:-.2px}
 .sh svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:3;opacity:.45}
 .hs{display:flex;gap:12px;padding:0 20px;overflow:hidden}
-.pick{flex:none;width:254px}
+.pick{flex:none;width:232px}
 .pick .k{font-size:13px;color:rgba(255,255,255,.55);font-weight:500;margin-bottom:6px}
 .light .pick .k{color:rgba(0,0,0,.5)}
-.pick .c{width:254px;height:330px;border-radius:12px;position:relative;overflow:hidden}
+.pick .c{width:232px;height:262px;border-radius:12px;position:relative;overflow:hidden}
 .pick .c .top{position:absolute;inset:0;background-size:cover;background-position:center}
 .pick .c .foot{position:absolute;left:0;right:0;bottom:0;padding:58px 14px 14px;font-size:13px;line-height:1.35;color:rgba(255,255,255,.85)}
 .pick .c .foot b{display:block;font-size:15px;color:#fff;margin-bottom:2px}
-.sq{flex:none;width:166px}
-.sq .c{width:166px;height:166px;border-radius:10px;background-size:cover;background-position:center;position:relative;overflow:hidden}
+.sq{flex:none;width:150px}
+.sq .c{width:150px;height:150px;border-radius:10px;background-size:cover;background-position:center;position:relative;overflow:hidden}
 .sq b{display:block;font-size:13px;font-weight:500;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sq i{display:block;font-style:normal;font-size:13px;color:rgba(255,255,255,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .light .sq i{color:rgba(0,0,0,.5)}
 .mix{position:absolute;inset:0;padding:12px;display:flex;flex-direction:column;justify-content:space-between}
 .mix .lg{font-size:10px;font-weight:800;letter-spacing:.3px;opacity:.9}
 .mix .nm{font-size:22px;font-weight:800;line-height:1.02;letter-spacing:-.4px}
-.big .mix{padding:16px}.big .mix .nm{font-size:34px}
+.big .mix{padding:16px;justify-content:flex-start;gap:10px}.big .mix .nm{font-size:32px}
 /* library */
 .lib{margin-top:14px}
 .lib a{display:flex;align-items:center;gap:14px;padding:0 20px;height:50px;color:inherit;text-decoration:none;font-size:20px;letter-spacing:-.3px}
@@ -86,6 +86,7 @@ body{background:#d9d9de;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Tex
 .light .lib a svg.ch{stroke:rgba(0,0,0,.28)}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 14px;padding:0 20px}
 .grid .sq,.grid .sq .c{width:auto}.grid .sq .c{height:168px}
+.np-meta .gc{flex:none}
 /* dock */
 .dock{position:absolute;left:12px;right:12px;bottom:26px;z-index:25}
 .mini{height:52px;border-radius:26px;display:flex;align-items:center;gap:11px;padding:0 16px 0 8px;margin:0 6px 8px;background:rgba(40,40,44,.72);backdrop-filter:blur(24px) saturate(1.6);border:.5px solid rgba(255,255,255,.12);box-shadow:0 8px 24px rgba(0,0,0,.35)}
@@ -155,7 +156,7 @@ const sqC=(k,t,s)=>k==='cover'?`<div class="sq"><div class="c" style="background
 
 function npApple(){return `<div class="phone"><div class="np-bg" style="background-image:url(${COVER})"></div><div class="np-shade"></div>${SB()}<div class="np"><div class="grab"></div><div class="art" style="background-image:url(${COVER})"></div>
 <div class="np-meta"><div class="t"><b>Ijo (Laba Laba)</b><i>Crayon</i></div><div class="gc">${I.star}</div><div class="gc">${I.more}</div></div>
-<div class="scrub"><div class="track"><i></i></div><div class="times"><span>1:13</span><span class="badge">LOSSLESS</span><span>-1:53</span></div></div>
+<div class="scrub"><div class="track"><i></i></div><div class="times"><span>1:13</span><span>-1:53</span></div></div>
 <div class="ctrls">${I.prev(40)}${I.pause(46)}${I.next(40)}</div>
 <div class="vol">${I.volLo}<div class="track"><i></i></div>${I.volHi}</div>
 <div class="bot">${I.lyrics}${I.air}${I.list}</div></div><div class="home-ind"></div></div>`}
