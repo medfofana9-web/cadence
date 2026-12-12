@@ -556,7 +556,7 @@ async function recoverCloudSessionNow(c) {
   } catch (e) { console.warn('restore sign-in', e); }
 }
 async function initCloud() {
-  if (!cloud.cloudConfigured()) return;
+  if (!cloud.cloudConfigured()) { checkAuthPending=false;renderSyncView();return; }
   try {
     if (!authClient) {
       const c = await cloud.sb();
@@ -579,7 +579,7 @@ async function initCloud() {
 }
 
 function renderSyncView() {
-  if (['songs', 'imports', 'settings', 'import'].includes(S.route)) render();
+  if (['home', 'albums', 'artists', 'songs', 'imports', 'settings', 'import'].includes(S.route)) render();
 }
 let artRepaired = false, librarySync;
 const missingCloudTracks = new Set();
@@ -982,11 +982,7 @@ function shelf(title, inner, { more, sub } = {}) {
   if (!inner) return '';
   return `<section class="section"><div class="section-head"><div>${more ? `<a class="sh-link" href="#/${more}"><h2>${esc(title)}<svg class="sh-chev"><use href="#i-back"/></svg></h2></a>` : `<h2>${esc(title)}</h2>`}${sub ? `<div class="section-sub">${esc(sub)}</div>` : ''}</div><div class="shelf-tools"><button class="icon-btn small shelf-nav" data-action="shelf-prev" aria-label="Scroll back"><svg><use href="#i-back"/></svg></button><button class="icon-btn small shelf-nav" data-action="shelf-next" aria-label="Scroll forward"><svg class="flip"><use href="#i-back"/></svg></button></div></div><div class="shelf">${inner}</div></section>`;
 }
-function emptyLib() {
-  return `<div class="empty-state"><div class="empty-mark"><svg><use href="#i-note"/></svg></div>
-    <h2>Your library is empty</h2><p>Bring in the music from your computer. Messy names get cleaned up and album artwork is found automatically.</p>
-    <a class="btn primary" href="#/import"><svg><use href="#i-upload"/></svg>Add music</a></div>`;
-}
+function emptyLib() { return libraryWelcome(); }
 function collHead({ img, tracks, eyebrow, title, meta: m, round, actions = '', ctxRoute, custom, icon }) {
   const key = listKey(tracks.map(t => t.id), title);
   const colors = colorsOf(tracks);
@@ -1222,10 +1218,10 @@ VIEWS.home = () => {
   const all = visible();
   const f = 'all', head = homeHead();
   if (f !== 'all' && f !== 'music') return head + homeFiltered(f);
-  if (!all.length) return head + (f === 'all' && (books().size || S.quranSpot) ? homeFiltered('all') : emptyLib());
+  if (!all.length) return head + (f === 'all' && (books().size || S.quranSpot) ? homeFiltered('all') : startHome());
   const cur = current();
   const recent = SMART['recently-played'].get();
-  S.heroId = null;
+  S.heroId = cur?.id || null;
   // recent places first, then fill with mixes and your own lists so the grid never looks empty
   const seenR = new Set(); const pad = [...dailyMixes().slice(0, 4).map((m, i) => ({ route: '#/daily/' + (i + 1), title: 'Daily Mix' })), { route: '#/liked', title: 'Liked Songs' }, ...Object.entries(SMART).filter(([k]) => k !== 'recently-played' && k !== 'never-played').map(([k, d]) => ({ route: '#/smart/' + k, title: d.title }))];
   let ctxTiles = [...S.ctxs, ...pad].filter(c => { const r = hrefFor(c); if (seenR.has(r)) return false; seenR.add(r); return true; }).map(c => ctxTile(c)).filter(Boolean).slice(0, 6);
@@ -1247,6 +1243,7 @@ VIEWS.home = () => {
   const cont = f === 'all' ? continueItems() : [];
   const bookShelf = f === 'all' && books().size ? shelf('Your Books', [...books()].slice(0, 10).map(bookTile).join(''), { more: 'books' }) : '';
   return `${head}
+  ${cur ? `<button class="fh-current" data-action="open-now"><img src="${esc(artOf(cur))}" alt=""><span><small>NOW PLAYING</small><b>${esc(cur.title)}</b>${esc(cur.artist)}</span>${icon('expand')}</button>` : ''}
   ${topPicks(dailies, smartCards, mixes, liked)}
   ${contRow(cont)}
   ${S.wantNew ? (() => { const got = wants().filter(w => w.arrived).sort((a, b) => b.arrived - a.arrived).slice(0, S.wantNew); return `<a class="check-banner want-banner" href="#/import/want"><div class="cb-stack">${got.slice(0, 3).map(w => `<img src="${esc(w.art)}" alt="">`).join('')}</div><div><b>${count(S.wantNew)} from your Want list ${S.wantNew === 1 ? 'is' : 'are'} here</b><span>${esc(got.slice(0, 2).map(w => w.title).join(', '))}${S.wantNew > 2 ? ' and more' : ''}</span></div><svg class="chev"><use href="#i-back"/></svg></a>`; })() : ''}
@@ -1369,8 +1366,25 @@ document.addEventListener('change',e=>{
 });
 
 function homeHead() {
-  return `<div class="page-head home-head am-head"><h1>Home</h1>${avatarLink()}</div>
-  <nav class="fof-links" aria-label="Quick access"><a href="#/connect">FOF Connect</a><button data-action="flow">Flow</button><a href="#/drive">Drive</a><a href="#/quran">Quran</a><a href="#/podcasts">Podcasts</a></nav>`;
+  const h=new Date().getHours(), greeting=h<5?'Good evening':h<12?'Good morning':h<18?'Good afternoon':'Good evening';
+  return `<header class="fh-top"><div><strong>FOF Music</strong><h1>${greeting}</h1></div>
+    <a class="fh-connect" href="#/insights" aria-label="Stats">${icon('chart')}</a><a class="fh-connect" href="#/connect" aria-label="FOF Connect" title="FOF Connect">${icon('airplay2')}</a>${avatarLink()}</header>
+    <nav class="fof-links" aria-label="Quick access">${visible().length?'<button data-action="flow">Flow</button>':'<a href="#/new">Discover</a>'}<a href="#/drive">Drive</a><a href="#/quran">Quran</a><a href="#/podcasts">Podcasts</a></nav>`;
+}
+function libraryWelcome(){
+  const offline=!navigator.onLine, busy=checkLoading();
+  let title='Your music awaits',copy='Sign in with your FOF Music account to bring your songs and playlists to this device.',action='<a href="#/settings/account">Sign in</a>';
+  if(offline){title='You’re offline';copy='Your library will sync when you reconnect.';action='<a href="#/import">Add files</a>';}
+  else if(busy){title=checkPulls?'Syncing your music':'Checking your account';copy='Looking for songs and playlists…';action='';}
+  else if(S.user){title=checkLibraryFailed?'Sync interrupted':'Your collection';copy=checkLibraryFailed?'Try syncing again to load your music.':'No songs are showing here. Check your account or sync again.';action='<button data-action="sync">Sync now</button> <a href="#/settings/account">Account</a>';}
+  else if(checkLibraryFailed){title='Can’t reach your library';copy='Check your connection and try again.';action='<button data-action="retry-cloud">Retry</button> '+action;}
+  return `<section class="fh-card" role="status"><div class="fh-record"></div><div><small>PERSONAL LIBRARY</small><h2>${title}</h2><p>${copy}</p>${action}</div></section>`;
+}
+function startHome(){
+  return libraryWelcome()+`<section class="fh-picks"><h2>Explore music</h2>
+  <a href="#/new">${icon('search')}Search songs, artists and albums</a>
+  <div>${['Afrobeats','Hip-Hop','R&B','Amapiano'].map((g,i)=>`<button data-action="genre-search" data-id="${esc(g)}">${esc(g)}${icon(['flow','mic','radio','album'][i])}</button>`).join('')}</div>
+  <a href="#/import">${icon('plus')}Add music</a></section>`;
 }
 /** Round initials button in the top corner, like Apple Music's account button. Opens Settings. */
 function avatarLink() {
@@ -1656,7 +1670,7 @@ const CAT_SHORT = { 'Quran & Recitation': 'Quran', 'Talks & Lectures': 'Talks' }
 const songHours = ts => { const m = Math.round(ts.reduce((a, t) => a + (t.duration || 0), 0) / 60); return m >= 90 ? `${Math.round(m / 60)} hours` : m >= 60 ? '1 hour' : `${m} min`; };
 VIEWS.songs = () => {
   const all = visible();
-  if (!all.length) return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div></div>${checkAuthPending || checkPulls ? '' : librarySyncStatus() + emptyLib()}`;
+  if (!all.length) return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div></div>${emptyLib()}`;
   const duplicates = duplicateGroups().length;
   const cats = [...new Set(all.map(t => t.category))];
   const [cat, filter] = [cats.includes(S.param) ? S.param : '', S.songFilter || ''];
@@ -2935,7 +2949,7 @@ function paintNow(t) {
   $('#p-art').src = thumb;
   const na = $('#now-art'); if (na.dataset.id !== t.id) { na.classList.remove('in'); void na.offsetWidth; na.src = full; na.dataset.id = t.id; na.classList.add('in'); }
   $('#p-title').textContent = t.title; $('#p-artist').textContent = t.artist;
-  $('#now-title').textContent = t.title; $('#now-artist').textContent = t.artist;
+  $('#now-title').textContent = t.title; $('#now-artist').textContent = innerWidth<=820 && playCtx(t)==='music' ? [t.artist,t.album,t.year].filter(x=>x&&x!=='Unknown Album').join(' · ') : t.artist;
   if (staleCover(t)) freshCover(t);
   $('#now-mini-title').textContent = t.title; $('#now-mini-artist').textContent = t.artist; $('#now-mini-art').src = artOf(t);
   if (t.ext) delete $('#now-artist').dataset.action; else $('#now-artist').dataset.action = 'artist-more';
@@ -2953,8 +2967,9 @@ function paintNow(t) {
   $('#now-from').textContent = P.mode === 'flow' ? 'FOF Flow · ' + (FLOW_STYLES[P.seed] || FLOW_STYLES.mix) : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
   document.title = `${t.title} · ${t.artist}`;
-  if (S.route === 'home' && S.heroId && S.heroId !== t.id) setTimeout(() => { if (S.route === 'home' && S.heroId !== current()?.id) render(); }, 0); // Home's big card follows the song that's actually playing
+  if (S.route === 'home' && S.heroId !== t.id) setTimeout(() => { if (S.route === 'home' && S.heroId !== current()?.id) render(); }, 0); // Home's big card follows the song that's actually playing
   setNowBg(t.colors);
+  lineId=null; previewLine(engine.el.currentTime);
   setBackdrop(t.colors);
   $('#player').style.cssText = ambient(t.colors);
   if (S.route === 'drive') paintDrive(t);
@@ -3122,6 +3137,7 @@ function onTime() {
   const t = current();
   if (P.listen && !el.paused) { const now = performance.now(); if (P.tick) { const elapsed=Math.min((now-P.tick)/1000,1.5); P.listen.s+=elapsed; countRecitation(elapsed); } P.tick = now; }
   if (t && !t.ext && !P.counted && d && c > Math.min(30, d * .5)) { P.counted = true; t.plays = (t.plays || 0) + 1; t.lastPlayed = Date.now(); saveTrack(t); addHistory(t.id); }
+  previewLine(c);
   if (P.lyrics?.lines && P.panel === 'lyrics' && $('#now').classList.contains('open')) syncLyrics(c);
   if (P.sleepAt) { if (Date.now() >= P.sleepAt) { el.pause(); clearSleep(); toast('Sleep timer ended'); } else $('#sleep-btn span').textContent = fmt((P.sleepAt - Date.now()) / 1000); }
   // iPhone plays one song at a time: download the next one in the background so skipping starts instantly
@@ -3410,13 +3426,47 @@ function coverFlight(opening) {
   const done = () => { img.remove(); big.style.opacity = ''; mini.style.opacity = ''; };
   a.onfinish = done; a.oncancel = done; setTimeout(done, 800);
 }
+let lineId, lineRows, lineRequest;
+function lyricData(t){
+  if(lineRequest?.id===t.id)return lineRequest.task;
+  const task=(async()=>{
+    let l=await db.get('lyrics',t.id);
+    if(!l||l.v!==2){
+      if(!navigator.onLine)return {none:true,offline:true};
+      l=await meta.findLyrics(t);db.put('lyrics',t.id,l);
+    }
+    return l;
+  })();
+  lineRequest={id:t.id,task};
+  const done=()=>{if(lineRequest?.task===task)lineRequest=null;};
+  task.then(done,done);return task;
+}
+function previewLine(c){
+  const el=$('#fh-line');
+  if(!el||innerWidth>820||!$('#now').classList.contains('open'))return;
+  const t=current();if(!t||playCtx(t)!=='music'){el.hidden=true;lineId=null;return;}
+  if(lineId!==t.id){
+    lineId=t.id;lineRows=null;el.hidden=true;
+    lyricData(t).then(l=>{
+      if(lineId!==t.id||current()?.id!==t.id||l.hidden||!l.synced)return;
+      lineRows=meta.parseLrc(l.synced);previewLine(engine.el.currentTime);
+    }).catch(()=>{});return;
+  }
+  const rows=P.lyrics?.id===t.id?P.lyrics.lines:lineRows;
+  if(!rows?.length){el.hidden=true;return;}
+  let left=0,right=rows.length;
+  while(left<right){const mid=(left+right)>>1;if(rows[mid].t<=c-(t.lyricOffset||0)+.3)left=mid+1;else right=mid;}
+  const text=rows[left-1]?.text||'';
+  if(el.textContent!==text)el.textContent=text;
+  el.hidden=false;
+}
 function openNow(panel) {
   if (!current()) return;
   window.unzoomApp?.();
   const n = $('#now'), wasOpen = n.classList.contains('open'); if (!panel && !wasOpen) coverFlight(true); n.classList.add('open'); n.setAttribute('aria-hidden', 'false'); document.body.classList.add('now-is-open');
   if (panel) { P.panel = panel; n.classList.add('panel-open'); } else if (innerWidth <= 820) n.classList.remove('panel-open');
   if (!wasOpen) { history.pushState({ now: true }, ''); P.nowState = true; }
-  renderPanel(); kickYt();
+  previewLine(engine.el.currentTime); renderPanel(); kickYt();
 }
 function closeNow(fromPop) {
   const n = $('#now'); if (!n.classList.contains('open')) return;
@@ -3463,8 +3513,7 @@ async function renderPanel() {
   if (t.kind === 'episode') { box.innerHTML = `<div class="lyrics plain pod-notes"><h3>${esc(t.title)}</h3><p>${esc((t.about || '').replace(/<[^>]+>/g, ' ')) || 'No show notes.'}</p></div>`; $('#lyrics-return').hidden = true; return; }
   if (!P.lyrics || P.lyrics.id !== t.id) {
     box.innerHTML = `<div class="lyrics-skel">${'<i></i>'.repeat(6)}</div>`;
-    let l = await db.get('lyrics', t.id);
-    if (!l || l.v !== 2) { if (!navigator.onLine) l = { none: true, offline: true }; else { l = await meta.findLyrics(t); db.put('lyrics', t.id, l); } }
+    const l = await lyricData(t);
     if (current()?.id !== t.id || P.panel !== 'lyrics') return;
     P.lyrics = { id: t.id, lines: l.synced && !l.hidden ? meta.parseLrc(l.synced) : null, plain: l.hidden ? '' : l.plain, none: l.none || l.hidden, offline: l.offline, reason: l.hidden ? 'hidden' : l.reason, lengthDiffers: l.lengthDiffers };
     P.lyricLine = -1;
@@ -3573,6 +3622,7 @@ function renderQueue() {
   const mine = up.filter(([id]) => !P.autoAdded.has(id)), auto = up.filter(([id]) => P.autoAdded.has(id));
   const hist = P.played.slice(0, -1).slice(-20).reverse();
   box.innerHTML = `<div class="queue-panel">
+    <div class="fh-from">Playing from <b>${esc(P.context||'Your songs')}</b> · ${up.length} up next</div>
     ${t ? `<h3>Now playing</h3>${row(t.id, P.idx, false).replace('class="track q"', 'class="track q playing"')}` : ''}
     <div class="q-head"><h3>Up next${P.context && P.mode !== 'flow' ? ' · ' + esc(P.context) : ''}</h3><div class="q-tools"><button class="q-mode ${P.shuffle ? 'on' : ''}" data-action="shuffle" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button><button class="q-mode ${P.repeat !== 'off' ? 'on' : ''}" data-action="repeat" aria-label="Repeat"><svg><use href="${P.repeat === 'one' ? '#i-repeat1' : '#i-repeat'}"/></svg></button>${mine.length ? '<button class="link" data-action="queue-clear">Clear</button>' : ''}<button class="link" data-action="queue-save">Save as playlist</button></div></div>
     <div class="q-list" data-sortable="queue">${mine.map(([id, i]) => row(id, i, true)).join('') || '<p class="q-empty">Nothing queued. Use Play next or Add to queue on any song.</p>'}</div>
@@ -4145,6 +4195,8 @@ document.addEventListener('click', async e => {
       case 'connect-mac': return connectMac();
       case 'dz-preview': return dzPreview(a);
       case 'retry-discover-detail': discoverDetails.get(S.route + '/' + S.param, { retry: true }); return render();
+      case 'retry-cloud': checkAuthPending=true; checkLibraryFailed=false; render(); return initCloud();
+      case 'genre-search': DC.q=id; DC.type='track'; DC.results=null; go('new'); return dcSearch();
       case 'dc-type': DC.type = id; DC.results = null; render(); return dcSearch();
       case 'yt': { e.stopPropagation(); dzStop(false); const url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(a.dataset.q + ' official video'); if (IN_APP) location.href = url; else window.open(url, '_blank', 'noopener'); return; }
       case 'go-artist': { closeSheet?.(); closeNow(); return setTimeout(() => go('artist/' + encodeURIComponent(a.dataset.name)), 60); }

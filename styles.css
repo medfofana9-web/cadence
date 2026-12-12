@@ -2287,3 +2287,70 @@ html,body,#backdrop{background:#000}
 .fof-goal select{font:inherit;color:inherit;border:0;background:transparent;padding:6px}
 .fof-goal progress{display:block;width:100%;margin:8px 0;accent-color:#20ba88}
 .fof-goal span{font-size:13px;opacity:.8}
+
+/* Phone home */
+#view:has(.fh-top){background:radial-gradient(ellipse 110% 390px at 65% 0,#75113238,transparent)}
+.fh-top{display:flex;align-items:center;gap:10px;margin:6px 0 20px}
+.fh-top>div{flex:1;min-width:0}
+.fh-top strong{color:#ff5476;font-size:15px;letter-spacing:-.4px}
+.fh-top h1{font-size:clamp(22px,6.5vw,34px);line-height:1.14;letter-spacing:-.045em;margin:5px 0 0}
+.fh-top .am-avatar,.fh-connect{position:static;display:grid;place-items:center;flex:none;width:42px;height:42px;background:#ffffff12;color:#eee;border:1px solid #ffffff15;border-radius:50%;margin:0}
+.fh-connect svg,.fh-picks svg{width:21px;height:21px;fill:currentColor;flex:none}
+.fof-links{display:grid;grid-template-columns:1.1fr .8fr .9fr 1.15fr;gap:6px;max-width:490px;overflow:visible}
+.fof-links>*{padding:12px 0;text-align:center;font-size:clamp(12px,3.4vw,15px);background:#ffffff0f}
+.fof-links>:first-child{background:#ffffff19}
+.fh-card{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(115deg,#5b142a,#270812 75%);border-radius:22px;padding:24px 20px;color:white;max-width:700px}
+.fh-record{position:absolute;z-index:-1;right:-122px;top:calc(50% - 119px);width:238px;height:238px;border-radius:50%;background:radial-gradient(circle,#100813 3%,#ef3457 3.5%,#9e1037 27%,transparent 28%),repeating-radial-gradient(circle,#ffffff0e 0 1px,transparent 1px 4px),conic-gradient(#0c0810,#552936,#09060d 28%,#160911,#7c334a,#0b060c 80%,#0c0810);box-shadow:0 6px 30px #0006}
+.fh-card>div+div{width:calc(100% - 110px)}
+.fh-card small{color:#ffacbd;font-size:10px;letter-spacing:1.6px;font-weight:700}
+.fh-card h2,.fh-picks h2{font-size:23px;line-height:1.12;letter-spacing:-.8px;margin:10px 0}
+.fh-card p{color:#f0dbe2;font-size:14px;line-height:1.45;margin:0 0 16px}
+.fh-card a,.fh-card button{display:inline-flex;background:white;color:#34111c;padding:12px 20px;font-weight:650;border-radius:30px;text-decoration:none;font-size:14px;margin:3px 0}
+.fh-picks{margin:27px 0;max-width:700px}
+.fh-picks>a{display:flex;align-items:center;gap:10px;padding:14px;color:inherit;background:#8882;border-radius:14px;font-size:14px;text-decoration:none;margin:12px 0}
+.fh-picks>div{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fh-picks button{display:flex;align-items:center;justify-content:space-between;background:linear-gradient(125deg,#803421,#391813);color:white;border-radius:15px;padding:20px 14px;font-size:16px;font-weight:650}
+.fh-picks button:nth-child(2){background:linear-gradient(125deg,#413476,#17162e)}
+.fh-picks button:nth-child(3){background:linear-gradient(125deg,#792448,#321329)}
+.fh-picks button:nth-child(4){background:linear-gradient(125deg,#16554e,#0c2928)}
+.fh-picks button svg{opacity:.65}
+@media(max-width:370px){.fh-record{right:-158px}.fh-card>div+div{width:calc(100% - 72px)}.fh-picks button{padding:18px 9px;font-size:14px}}
+.fh-current{display:flex;align-items:center;gap:14px;width:100%;border-radius:16px;padding:12px;background:linear-gradient(115deg,#401322,#1c1320);color:white;text-align:left;margin-bottom:22px}
+.fh-current img{width:76px;height:76px;border-radius:8px;object-fit:cover}
+.fh-current span{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fh-current b{display:block;font-size:19px;overflow:hidden;text-overflow:ellipsis;margin:4px 0}
+.fh-current small{font-weight:700;letter-spacing:1px;color:#ff6282}
+.fh-current svg{width:20px;height:20px;fill:currentColor}
+.fh-from{font-size:13px;color:#d6ccd4;margin:12px 0}
+#fh-line{display:none}
+@media(max-width:820px){
+ .ctx-music #now .now-head>.icon-btn[data-action=close-now],.ctx-music #now .now-from{visibility:visible}
+ .ctx-music #now .now-from:empty:before{content:"FOF Music"}
+ .ctx-music #now .now-from{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:white}
+ .ctx-music #now .bgl{background:radial-gradient(ellipse 90% 64% at 52% 25%,var(--amb-accent,#822541),transparent),linear-gradient(165deg,var(--amb-glow,#63263b),#1f101e 70%,#100d18)}
+ .ctx-music #now .now-art{transform:none;width:min(100%,45dvh);border-radius:12px;box-shadow:0 16px 42px #0005}
+ .ctx-music #now:not(.panel-open) #fh-line:not([hidden]){display:block;color:white;text-align:left;font-weight:650;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:38px;flex:none;margin:8px 0 0}
+ .ctx-music #fh-line:not([hidden])+.now-meta{margin-top:3px}
+ .ctx-music #now-title{font-size:27px;letter-spacing:-.035em;font-weight:750}
+ .ctx-music #now-artist{font-size:15px;color:#fffd}
+ .ctx-music #now .like-btn.on,.ctx-music #now .mode.on{color:#ff1757;background:transparent}
+ .ctx-music #now .now-controls{grid-template-columns:44px 1fr auto 1fr 44px;gap:0}
+ .ctx-music #now-shuffle,.ctx-music #now-repeat{visibility:visible}
+ .ctx-music #now .now-controls .icon-btn.big{width:46px}
+ .ctx-music #now .now-controls .icon-btn.big svg{width:26px;height:26px}
+ .ctx-music #now .now-controls #now-play{background:#fa124d;color:#fff;border-radius:50%;width:58px;height:58px}
+ .ctx-music #now-play svg{width:28px!important;height:28px!important}
+ .ctx-music #now .now-icons{border-top:1px solid #ffffff20;padding-top:10px}
+ .ctx-music #ic-queue{order:-1}
+ .ctx-music .now-icons [data-action=airplay]{order:2}
+ .ctx-music #now .now-right{background:#150f19}
+ .ctx-music #now .track.q.playing{background:#f7185024;color:#ff3967;border-radius:10px}
+ .ctx-music #now .now-body{padding-inline:clamp(16px,6vw,30px)}
+}
+@media(max-height:740px) and (max-width:820px){
+ .ctx-music #now .now-art{width:min(100%,36dvh)}
+ .ctx-music #now .now-controls{margin:4px 0}
+ .ctx-music #now .now-head{padding-block:4px}
+ .ctx-music #now .now-icons{margin:0;padding-top:4px}
+}
+@media(max-width:820px){.ctx-music #now-seek::-webkit-slider-runnable-track{background:linear-gradient(to right,#ff1451 var(--p),#fff4 var(--p));height:4px}}
