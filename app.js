@@ -837,6 +837,15 @@ function render() {
   afterRender();
 }
 function afterRender() {
+  if($('#fm-catalog'))void fillPhoneCatalog();
+  const activeChip=$('.fm-chips .chosen');if(activeChip)activeChip.parentElement.scrollLeft=Math.max(0,activeChip.offsetLeft-70);
+  if(S.route==='home'&&innerWidth<=820&&S.tracks.size&&!DC.rel&&!DC.phoneChecked){
+    DC.phoneChecked=true;kv.get('releases',null).then(c=>{if(c?.v?.length&&!DC.rel){DC.rel=c.v;if(S.route==='home')bgRender();}
+     if(!c?.at||Date.now()-c.at>12*3600000)setTimeout(async()=>{
+      if(!navigator.onLine||navigator.connection?.saveData||DC.releaseRefreshStarted||S.route!=='home')return;
+      try{const x=await newReleases();if(x.length){DC.rel=x;kv.set('releases',{at:Date.now(),v:x});if(S.route==='home')bgRender();}}catch{}
+     },2200);}).catch(()=>{});
+  }
   if (S.route === 'search') { const i = $('#search-input'); if (i && document.activeElement !== i && !('ontouchstart' in window)) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
   if (S.route === 'search') { refreshDiscover(); refreshShows(); }
   if (S.route === 'connect') paintRemote();
@@ -1215,7 +1224,98 @@ function topPicks(dailies, smartCards, mixes, liked) {
   return `<section class="section"><div class="section-head"><div><h2>Top Picks for You</h2></div><div class="shelf-tools"><button class="icon-btn small shelf-nav" data-action="shelf-prev" aria-label="Scroll back"><svg><use href="#i-back"/></svg></button><button class="icon-btn small shelf-nav" data-action="shelf-next" aria-label="Scroll forward"><svg class="flip"><use href="#i-back"/></svg></button></div></div><div class="shelf picks">${cards.join('')}</div></section>`;
 }
 
+const mobileThemes=['All','Podcasts','Energize','Party','Feel good','Relax','Workout','Commute','Romance','Sad','Focus','Sleep'];
+const phoneGenres=['African','Afrobeats','Hip-Hop','R&B','Amapiano','Pop','Rap','Soul','Reggae','Gospel','Dancehall','Jazz','Latin','Country','Electronic','Rock','Blues','Classical'];
+const themeMatches={Energize:/dance|afro|pop|rap|edm/i,Party:/dance|party|afro|amapiano/i,'Feel good':/pop|afro|reggae|happy/i,Relax:/soul|r&b|acoustic|chill|ambient/i,Workout:/rap|hip.?hop|trap|drill/i,Commute:/rap|afro|hip.?hop|r&b/i,Romance:/love|r&b|soul|romance/i,Sad:/sad|heartbreak|lonely|cry/i,Focus:/jazz|classical|instrumental|lofi/i,Sleep:/ambient|piano|sleep|calm/i};
+function phoneMatches(t,label){
+ const text=[t.genre,t.title,t.album,...(t.moods||[])].join(' ');
+ if(themeMatches[label])return themeMatches[label].test(text);
+ if(label==='African')return /afro|highlife|amapiano|african/i.test(text);
+ if(label==='Hip-Hop')return /hip.?hop/i.test(text);
+ if(label==='R&B')return /\br(?:\s*&\s*|n)b\b/i.test(text);
+ if(/^\d{4}s$/.test(label))return Math.floor(+t.year/10)*10===parseInt(label);
+ return fold(text).includes(fold(label));
+}
+function phoneRail(title,items,more=''){
+ return items?`<section class="fm-block"><h2>${esc(title)}${more?`<a href="#/${more}">See all</a>`:''}</h2><div class="fm-rail">${items}</div></section>`:'';
+}
+function phoneTiles(title,names,songs){
+ return `<section class="fm-block"><h2>${title}</h2><div class="fm-tiles">${names.map((name,i)=>{
+ const t=songs.find(x=>phoneMatches(x,name)&&artOf(x)!==PLACEHOLDER);
+ return `<a href="#/browse/${encodeURIComponent(name)}" style="--tone:${(i*51+310)%360}"><b>${esc(name)}</b>${t?`<img loading="lazy" src="${esc(artOf(t))}" alt="">`:icon(['album','flow','radio','mic'][i%4])}</a>`;
+ }).join('')}</div></section>`;
+}
+const shortcutChoices=()=>[['liked','Liked Music'],['new','Discover'],['offline','Offline music'],['quran','Quran'],['books','Audiobooks'],['drive','Drive'],['podcasts','Podcasts'],['sleep','Sleep'],['smart/this-week','Your Week'],...Array.from(S.playlists.values(),p=>['playlist/'+p.id,p.name])];
+function phoneShortcuts(){
+ const key='fof-pins-'+(S.user?.id||'local');
+ let ids=[];try{ids=JSON.parse(localStorage.getItem(key)||'[]');if(!Array.isArray(ids))ids=[];}catch{}
+ return {key,ids,items:shortcutChoices().filter(([id])=>ids.includes(id))};
+}
+function editPhonePins(){
+ const {key,ids}=phoneShortcuts();
+ sheet(`<h2>Shortcuts</h2><div class="settings-group">${shortcutChoices().map(([id,name])=>`<label class="set-row"><span>${esc(name)}</span><input type="checkbox" value="${esc(id)}" ${ids.includes(id)?'checked':''}></label>`).join('')}</div><button class="btn primary" id="save-pins">Save shortcuts</button>`,el=>{
+ el.querySelector('#save-pins').onclick=()=>{try{localStorage.setItem(key,JSON.stringify([...el.querySelectorAll('input:checked')].map(n=>n.value)));closeSheet();render();}catch{toast('Could not save shortcuts');}};
+ });
+}
+function phoneHome(all){
+ S.heroId=current()?.id||null;
+ const songs=all.filter(isSong),theme=mobileThemes.includes(S.param)?S.param:'All',h=new Date().getHours();
+ const who=String(S.settings.name||S.user?.user_metadata?.full_name||S.user?.user_metadata?.name||'').trim().split(' ')[0];
+ const greet=h<5?'Good evening':h<12?'Good morning':h<18?'Good afternoon':'Good evening';
+ const head=`<div class="fm-welcome">${avatarLink()}<h1>${greet}${who?', '+esc(who):''}</h1><a href="#/history" aria-label="History">${icon('clock')}</a><a href="#/search" aria-label="Search">${icon('search')}</a></div>
+ <nav class="fm-chips">${mobileThemes.map(n=>`<a class="${theme===n?'chosen':''}" href="#/${n==='Podcasts'?'podcasts':n==='All'?'home':'home/'+encodeURIComponent(n)}">${n}</a>`).join('')}</nav>`;
+ if(theme!=='All')return head+phoneBrowse(theme,false);
+ const pins=phoneShortcuts().items;
+ const shortcuts=`<section class="fm-block"><h2>Shortcuts</h2><div class="fm-pins">${pins.map(([id,n])=>`<a href="#/${esc(id)}">${esc(n)}</a>`).join('')}<button data-action="fm-pins">${icon('plus')}${pins.length?'Edit':'Add a shortcut'}</button></div></section>`;
+ if(!all.length)return head+libraryWelcome()+shortcuts+contRow(continueItems())+phoneTiles('For you',['Afrobeats','Hip-Hop','R&B','Amapiano'],songs);
+ const score=t=>(t.plays||0)+Number(!!t.liked)*4+1;
+ const ranked=kind=>[...groups(kind)].map(([name,ts])=>[name,ts.filter(isSong)]).filter(([n,ts])=>ts.length&&n&&!/^unknown/i.test(n)).map(([n,ts])=>[n,ts,ts.reduce((sum,t)=>sum+score(t),0)]).sort((a,b)=>b[2]-a[2]).slice(0,12);
+ const artists=ranked('creditedArtist').map(([n,ts])=>`<a class="fm-face" href="#/artist/${encodeURIComponent(n)}"><img loading="lazy" alt="" src="${esc(artistImg(ts,n))}"><span><b>${esc(n)}</b>${count(ts.length)}</span></a>`).join('');
+ const albums=ranked('album').map(([n,ts])=>collCard({href:'album/'+n,title:n.split('\u0001')[0],sub:ts[0].artist,tracks:ts})).join('');
+ const picks=[...songs].sort((a,b)=>score(b)-score(a)).slice(0,12);
+ const k=listKey(picks.map(t=>t.id),'Quick picks');
+ const quick=picks.map((t,i)=>`<div><button data-play-list="${k}" data-i="${i}"><img loading="lazy" alt="" src="${esc(artOf(t))}"><span><b>${esc(t.title)}</b>${esc(t.artist)}</span></button><button data-action="track-menu" data-id="${esc(t.id)}" aria-label="Song options">${icon('more')}</button></div>`).join('');
+ const recent=SMART['recently-played'].get().slice(0,14),rk=listKey(recent.map(t=>t.id),'Listen again');
+ const added=[...songs].sort(byAdded).slice(0,14),ak=listKey(added.map(t=>t.id),'Recently added');
+ return head+shortcuts+phoneRail('Familiar Artists',artists,'artists')+contRow(continueItems())+
+ (quick?`<section class="fm-block"><h2>Quick picks</h2><div class="fm-quick">${quick}</div></section>`:'')+
+ phoneRail('Albums for you',albums,'albums')+phoneRail('Listen again',recent.map((t,i)=>trackCard(t,rk,i)).join(''),'smart/recently-played')+
+ phoneRail('Mixed for you',dailyMixes().map(mixCard).join(''))+
+ phoneRail('New releases',(DC.rel||[]).slice(0,10).map(releaseCard).join(''),'new')+
+ phoneRail('Recently added',added.map((t,i)=>trackCard(t,ak,i)).join(''),'library')+
+ `<a class="fm-new" href="#/new">${icon('new')} New releases & discovery ›</a>`+exploreGrid();
+}
+function phoneBrowse(name,withBack=true){
+ const ts=musicOnly().filter(t=>phoneMatches(t,name)),k=listKey(ts.map(t=>t.id),name);
+ return `${withBack?back():''}<h1>${esc(name)}</h1>
+ <div id="fm-catalog" class="fm-block" data-query="${esc(name)}"><p class="muted">Finding playlists…</p></div>
+ <button class="btn" data-action="genre-search" data-id="${esc(name)}">Search online songs</button>
+ ${ts.length?`<section class="fm-block"><h2>In your library <button data-play-list="${k}" data-shuffle="1">Shuffle</button></h2>${trackRows(ts,{key:k,context:name,header:false,clean:true,cols:[]})}</section>`:''}`;
+}
+VIEWS.browse=()=>phoneBrowse(S.param);
+VIEWS.collection=()=>`${back()}<h1>Playlist</h1><div class="fm-block" id="fm-catalog" data-playlist="${esc(S.param)}">Loading playlist…</div>`;
+const phoneCache=new Map();
+async function fillPhoneCatalog(){
+ const el=$('#fm-catalog');if(!el)return;
+ const id=el.dataset.playlist,q=el.dataset.query;
+ const path=id&&/^\d+$/.test(id)?'playlist/'+id:'search/playlist?limit=24&q='+encodeURIComponent(q||'');
+ try{
+ const data=phoneCache.get(path)||await dz(path);
+ if(!el.isConnected)return;
+ if(id&&data?.tracks?.data?.length){
+ const lookup=new Map(musicOnly().map(t=>[nrm(t.title)+'|'+nrm(t.artist),t]));
+ const rows=data.tracks.data.map(dzTrack), local=rows.map(r=>lookup.get(nrm(r.title)+'|'+nrm(r.artist))).filter(Boolean);
+ el.innerHTML=`<h2>${esc(data.title)}</h2><p class="muted">Deezer · Preview available songs</p>`+rows.map(dcRow).join('')+(local.length?`<h2>Play from your library</h2>${trackRows(local,{header:false,clean:true,cols:[],context:data.title})}`:'');
+ mountVisible();
+ }else if(!id&&data?.data?.length){
+ el.innerHTML='<h2>Playlists</h2><div class="fm-catalog-grid">'+data.data.filter(x=>/^\d+$/.test(x.id)).map(x=>`<a href="#/collection/${x.id}"><img loading="lazy" alt="" src="${esc(x.picture_medium||'')}"><b>${esc(x.title)}</b><small>Deezer · ${Number(x.nb_tracks)||0} tracks</small></a>`).join('')+'</div>';
+ }else throw Error();
+ if(phoneCache.size>20)phoneCache.clear();phoneCache.set(path,data);
+ }catch{el.innerHTML='<p class="muted">Online playlists unavailable.</p><button class="btn" data-action="fm-retry">Try again</button>';}
+}
+
 VIEWS.home = () => {
+  if(innerWidth<=820)return phoneHome(visible());
   const all = visible();
   const f = 'all', head = homeHead();
   if (f !== 'all' && f !== 'music') return head + homeFiltered(f);
@@ -1604,6 +1704,10 @@ VIEWS.search = () => {
   const q = S.param;
   const input = `<div class="search-box"><svg><use href="#i-search"/></svg><input id="search-input" class="input" aria-label="Search music" placeholder="Music, podcasts or a link" value="${esc(q)}" autocomplete="off" spellcheck="false" enterkeyhint="search">${q ? '<button class="icon-btn small clear-q" data-action="clear-q" aria-label="Clear"><svg><use href="#i-x"/></svg></button>' : ''}</div>`;
   if (!q) {
+    if(innerWidth<=820){
+      const songs=musicOnly();
+      return `<h1>Search</h1>${input}${recentHtml()}${phoneTiles('For you',['1990s','African','Rap','2000s','R&B','Afrobeats'],songs)}${phoneTiles('Moods & moments',mobileThemes.slice(2),songs)}${phoneTiles('Genres',phoneGenres,songs)}`;
+    }
     const gs = [...groups('mix')].sort((a, b) => b[1].length - a[1].length);
     return `<div class="page-head"><h1>Search</h1></div>${input}
       ${recentHtml()}
@@ -1883,14 +1987,16 @@ function macMenu(){
 }
 VIEWS.library=()=>{
   const q=S.libraryQuery||'',filter=fold(q);
-  const tracks=sorted(visible().filter(t=>!filter||fold([t.artist,t.title,t.album].join(' ')).includes(filter)),S.settings.songSort,S.settings.songDir);
+  const source=visible().filter(t=>S.param==='uploads'?t.cloud:S.param==='local'?(t.local||t.downloaded):true);
+  const tracks=sorted(source.filter(t=>!filter||fold([t.artist,t.title,t.album].join(' ')).includes(filter)),S.settings.songSort,S.settings.songDir);
   const k=listKey(tracks.map(t=>t.id),'Your songs');
-  const tabs=[['library','Songs'],['albums','Albums'],['artists','Artists'],['liked','Liked'],['personal','Playlists']];
-  return `<div class="mac-library"><div class="ml-head"><h1>Library</h1><button data-action="new-playlist">${icon('plus')} New Playlist</button></div>
-  <nav>${tabs.map(([r,n])=>`<a href="#/${r}">${n}</a>`).join('')}</nav>
-  <div class="ml-tools"><label>${icon('search')}<input id="ml-filter" type="search" aria-label="Search library" placeholder="Search your library" value="${esc(q)}"></label><button data-action="song-sort-menu" aria-label="Sort songs">${icon('list')}</button></div>
-  ${tracks.length?`<div class="ml-play"><div><b>Your songs</b><small>${tracks.length.toLocaleString()} ${tracks.length===1?'track':'tracks'} · ${songHours(tracks)}</small></div><button data-action="ml-actions" data-id="${k}" aria-label="Song list actions">${icon('more')}</button><button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play songs">${icon('play')}</button></div>
-  ${trackRows(tracks,{key:k,context:'Your songs',cols:[],header:false,clean:true})}`:q?'<p>No matching songs</p>':libraryWelcome()}</div>`;
+  const tabs=[['library/all','All'],['library','Songs'],['albums','Albums'],['artists','Artists'],['liked','Liked'],['personal','Playlists'],['library/uploads','Uploads'],['library/local','Local']];
+  return `<div class="mac-library"><div class="ml-head"><h1>Library</h1><a href="#/import" aria-label="Import music">${icon('upload')}</a><button data-action="new-playlist">${icon('plus')} New Playlist</button></div>
+  <nav class="fm-chips">${tabs.map(([r,n])=>`<a class="${r===('library'+(S.param?'/'+S.param:''))?'chosen':''}" href="#/${r}">${n}</a>`).join('')}</nav>
+  ${S.param==='all'?phoneRail('Playlists',[...S.playlists.values()].slice(0,12).map(p=>collCard({href:'playlist/'+p.id,title:p.name,sub:count(p.tracks.length),tracks:p.tracks.map(T).filter(Boolean),img:S.plCovers.get(p.id)})).join(''),'personal')+recentAlbumsShelf():''}
+  <div class="fm-libbox"><div class="ml-tools"><label>${icon('search')}<input id="ml-filter" type="search" aria-label="Search library" placeholder="Search your library" value="${esc(q)}"></label><button data-action="song-sort-menu" aria-label="Sort songs">${icon('list')}</button></div>
+  ${tracks.length?`<div class="ml-play"><div class="fm-cover">${tracks.slice(0,4).map(t=>`<img alt="" src="${esc(artOf(t))}">`).join('')}</div><div><b>${S.param==='local'?'Local':S.param==='uploads'?'Uploads':'Songs'}</b><small>${tracks.length.toLocaleString()} ${tracks.length===1?'track':'tracks'} · ${songHours(tracks)}</small></div><button data-action="ml-actions" data-id="${k}" aria-label="Song list actions">${icon('more')}</button><button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play songs">${icon('play')}</button></div>
+  </div>${trackRows(tracks,{key:k,context:'Your songs',cols:[],header:false,clean:true})}`:(q||S.param?'<p>No matching songs</p></div>':libraryWelcome()+'</div>')}</div>`;
 };
 
 VIEWS.personal = () => {
@@ -1909,7 +2015,31 @@ VIEWS.history = () => {
   const ts = P.played.slice().reverse().map(id => T(id)).filter(Boolean);
   return `${back()}<div class="page-head"><div><div class="eyebrow">This session</div><h1>Playback history</h1></div></div>${ts.length ? trackRows(ts, { context: 'History', cols: ['album'] }) : '<div class="empty-state small"><p>Songs you play show up here.</p></div>'}`;
 };
+function phoneStats(){
+ const period=['7','30','365','all'].includes(S.param)?S.param:'30';
+ const today=new Date();today.setHours(0,0,0,0);
+ const start=new Date(today);start.setDate(start.getDate()-(Number(period)||1)+1);
+ const log=S.log.filter(e=>period==='all'||e.at>=+start);
+ const scores=new Map(),artists=new Map(),days=new Set(),bins=Array(period==='7'?7:period==='30'?30:12).fill(0);
+ const first=period==='all'?Math.min(Date.now(),...log.map(e=>e.at)):+start;
+ let seconds=0;
+ for(const e of log){
+  const s=Number(e.s)||0;seconds+=s;
+  days.add(new Date(e.at).toDateString());scores.set(e.id,(scores.get(e.id)||0)+s);
+  const a=T(e.id)?.artist;if(a)artists.set(a,(artists.get(a)||0)+s);
+  const i=Math.floor((e.at-first)/Math.max(1,+today+DAY-first)*bins.length);bins[Math.max(0,Math.min(i,bins.length-1))]+=s;
+ }
+ const top=[...scores].sort((a,b)=>b[1]-a[1]).map(([id])=>T(id)).filter(Boolean).slice(0,20);
+ const year=today.getFullYear();
+ return `<section class="fm-stats"><h1>Listening stats</h1><nav class="fm-chips">${[['7','7 days'],['30','30 days'],['365','12 months'],['all','All time']].map(([p,n])=>`<a class="${p===period?'chosen':''}" href="#/insights/${p}">${n}</a>`).join('')}</nav>
+ ${S.log.some(e=>new Date(e.at).getFullYear()===year)?`<a href="#/replay" class="fm-recap">Your ${year} Recap is here <b>Open Recap</b></a>`:''}
+ <strong>${hours(seconds)}</strong><div class="fm-counts">${[['Plays',log.length],['Songs',scores.size],['Artists',artists.size],['Days active',days.size]].map(([n,v])=>`<div>${n}<b>${v}</b></div>`).join('')}</div>
+ <h2>Listening activity</h2><div class="fm-graph">${bins.map(s=>`<i title="${hours(s)}" style="height:${s?Math.max(3,100*s/Math.max(...bins)):1}%"></i>`).join('')}</div>
+ ${top.length?`<h2>Top songs</h2>${trackRows(top,{context:'Top songs',header:false,clean:true,cols:[]})}`:'<p class="muted">No listening history for this period.</p>'}
+ ${phoneRail('Top artists',[...artists].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([n,s])=>{const ts=groups('creditedArtist').get(n);return ts?.length?collCard({href:'artist/'+n,title:n,sub:hours(s),tracks:ts,img:artistImg(ts,n)}):'';}).join(''))}</section>`;
+}
 VIEWS.insights = () => {
+  if(innerWidth<=820)return phoneStats();
   const log = S.log;
   if (!log.length) return `${back()}<div class="page-head"><h1>Your listening</h1></div><div class="empty-state small"><h2>Nothing yet</h2><p>Play some music and your listening stats show up here. Only real plays count.</p></div>`;
   const secs = log.reduce((a, e) => a + (e.s || 0), 0);
@@ -4287,6 +4417,8 @@ document.addEventListener('click', async e => {
         return menu(e,[['Play next',()=>{insertNext(ids);toast('Plays next');}],['Add to queue',()=>{addQueue(ids);toast('Added to queue');}],['Add to playlist…',()=>addToPlaylistSheet(ids)],['Create playlist',()=>newPlaylist(ids)]]);
       }
       case 'sound-tools': return menu(e,[['Equalizer',eqSheet],['Playback speed · '+(P.speed||1)+'×',()=>setTimeout(()=>menu(e,SPEEDS.map(rate=>[rate+'×',()=>{P.speed=rate;engine.setRate(rate);toast(rate+'×');}])),30)],['Sleep timer',()=>setTimeout(()=>sleepMenu(e),30)],['Save queue as playlist',()=>newPlaylist([...new Set(P.queue.slice(Math.max(0,P.idx)))])],['Song radio',()=>current()&&radio(current().id)]]);
+      case 'fm-pins':return editPhonePins();
+      case 'fm-retry':return fillPhoneCatalog();
       case 'mac-menu': return macMenu();
       case 'open-now': return openNow();
       case 'close-now': return closeNow();
