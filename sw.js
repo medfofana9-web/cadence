@@ -1,6 +1,6 @@
 // Network first for the app itself (so updates land right away), cached copy when offline.
-const CACHE = 'cadence-shell-6';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'lib/store.js', 'lib/meta.js', 'lib/tags.js', 'lib/cloud.js', 'lib/engine.js', 'lib/search.js', 'lib/discover.js', 'lib/flow.js', 'lib/image.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+const CACHE = 'cadence-shell-7';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'lib/prayers.js', 'config.js', 'lib/store.js', 'lib/meta.js', 'lib/tags.js', 'lib/cloud.js', 'lib/engine.js', 'lib/search.js', 'lib/discover.js', 'lib/flow.js', 'lib/image.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('cadence-shell-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -20,7 +20,7 @@ self.addEventListener('fetch', e => {
   }).catch(() => {}));
   e.respondWith(response.catch(async () => {
     const c = await cache;
-    const cached = await c.match(key, { ignoreSearch: !versioned });
+    const cached = await c.match(key, { ignoreSearch: !u.search });
     return cached || (navigation && await c.match('index.html')) || Response.error();
   }));
 });

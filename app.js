@@ -1,3 +1,4 @@
+import * as prayers from './lib/prayers.js';
 import { db, kv, persist, storageInfo, isQuotaError } from './lib/store.js';
 import * as meta from './lib/meta.js';
 import { findSong, fetchFirstImage, artistPhoto, artistTop, dz } from './lib/identify.js';
@@ -477,7 +478,8 @@ async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (IN_APP) { renewReminder(); siriHooks(); }
   setTimeout(() => { try { checkWants(); } catch {} }, 6000);
-  setTimeout(() => hdScheduleDaily().catch(() => {}), 9000);
+  prayers.connect({ native: !!NATIVE, schedule: () => hdScheduleDaily(false,true), render, toast });
+  setTimeout(() => hdScheduleDaily().catch(() => { if (prayers.preferences().enabled) toast('Check prayer reminders in Settings'); }), 1200);
   setTimeout(() => growPlaylists().catch(e => console.warn('grow', e)), 60000); setInterval(() => growPlaylists().catch(() => {}), 20 * 60 * 1000);
 }
 /** "Hey Siri, play Fof Flow" and the home screen widget hand their request to the app here. */
@@ -2528,12 +2530,13 @@ function renderFolderBanner() {
 /* =====================================================================
    Settings
    ===================================================================== */
-const SETTING_TABS = [['appearance', 'Appearance'], ['playback', 'Playback'], ['library', 'Library'], ['account', 'Account'], ['privacy', 'Privacy'], ['about', 'About']];
+const SETTING_TABS = [['appearance', 'Appearance'], ['prayers', 'Prayers'], ['playback', 'Playback'], ['library', 'Library'], ['account', 'Account'], ['privacy', 'Privacy'], ['about', 'About']];
 const sw = (key, label, sub) => `<div class="set-row"><div class="lbl"><b>${label}</b><span>${sub}</span></div><button class="switch ${S.settings[key] ? 'on' : ''}" role="switch" aria-checked="${!!S.settings[key]}" data-action="toggle-setting" data-key="${key}" aria-label="${label}"></button></div>`;
 const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${S.settings[key] === v ? 'on' : ''}" data-action="set" data-key="${key}" data-val="${v}">${l}</button>`).join('')}</div>`;
 VIEWS.settings = () => {
   const tab = SETTING_TABS.some(t => t[0] === S.param) ? S.param : 'appearance';
   const body = {
+    prayers: () => prayers.panel(!!NATIVE),
     appearance: () => `<div class="settings-group">
       <div class="set-row"><div class="lbl"><b>Theme</b><span>The full-screen player always stays dark</span></div>${seg('theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match device']])}</div>
       <div class="set-row"><div class="lbl"><b>Accent color</b><span>Buttons, highlights and the playing song</span></div><div class="swatches">${Object.entries(ACCENTS).map(([k, [hex]]) => `<button class="swatch ${S.settings.accent === k ? 'on' : ''}" style="background:${hex}" data-action="set" data-key="accent" data-val="${k}" aria-label="${k}"></button>`).join('')}</div></div>
@@ -5633,7 +5636,7 @@ async function hdBookNow(k, b) { const key = k + '/' + b; if (!HD.books.has(key)
 const hdBookOf = (k, n) => hadith.coll(k)?.books.find(([b]) => { const l = HD.books.get(k + '/' + b); return l?.some(h => h.n === n); })?.[0];
 const hdRef = (k, n) => hadith.FORTY.has(k) ? `${hadith.coll(k)?.name || ''} · No. ${n}` : `${hadith.coll(k)?.name || ''} ${n}`;
 const hdSentences = t => t.match(/[^.!?]+(?:[.!?]+["”’']?|$)\s*/g)?.map(x => x.trim()).filter(Boolean) || [t];
-const hdTop = on => `<div class="seg hd-switch" role="tablist"><a role="tab" class="${on === 'quran' ? 'on' : ''}" href="#/quran">Quran</a><a role="tab" class="${on === 'hadith' ? 'on' : ''}" href="#/hadith">Hadith</a></div>`;
+const hdTop = on => `<div class="seg hd-switch" role="tablist"><a role="tab" class="${on === 'quran' ? 'on' : ''}" href="#/quran">Quran</a><a role="tab" class="${on === 'hadith' ? 'on' : ''}" href="#/hadith">Hadith</a></div>${prayers.summary()}`;
 const hdTile = c => { const [bg, fg] = hadith.tint(c.k); return `<a class="hd-tile" href="#/hadith/${c.k}" style="background:${bg};color:${fg}"><span class="hd-tile-ar" dir="rtl" lang="ar">${esc(c.ar)}</span><span class="hd-tile-t">${esc(c.name)}</span><span class="hd-tile-s">${c.count.toLocaleString()} hadith</span></a>`; };
 
 VIEWS.hadith = () => {
@@ -5849,20 +5852,46 @@ function hdSave(k, b, n) {
   if (i >= 0) { S.hadithSaved.splice(i, 1); toast('Removed from Saved'); } else { S.hadithSaved.push({ k, b, n, at: Date.now() }); toast('Saved'); haptic(); }
   kv.set('hadithSaved', S.hadithSaved); queueStatePush(); render();
 }
-/** iPhone: a morning notification with each of the next 30 days' hadith (refreshed every time the app opens). */
-async function hdScheduleDaily(asked) {
-  if (!NATIVE) return;
-  try {
-    if (!S.settings.hdDaily) { await NATIVE.dailyHadith({ items: [] }); return; }
-    const [nw, qd] = await Promise.all([hadith.book('nawawi', 1), hadith.book('qudsi', 1)]), items = [];
-    const day = new Date(); day.setHours(7, 0, 0, 0); if (day <= new Date()) day.setDate(day.getDate() + 1);
-    for (let i = 0; i < 30; i++, day.setDate(day.getDate() + 1)) {
-      const d = hadith.daily(day.getTime()), h = (d.k === 'nawawi' ? nw : qd).find(x => x.n === d.n); if (!h) continue;
-      items.push({ at: day.getTime(), title: 'Hadith of the day', body: `${hdLead(h.en)}\n— ${hdRef(d.k, d.n)}`, route: `hadith/${d.k}/1` });
+// The existing iPhone bridge replaces one shared queue. Serialize writes and
+// keep the earliest 60 requests across both features.
+let reminderQueue = Promise.resolve();
+function hdScheduleDaily(asked = false, editingPrayer = false) {
+  if (!NATIVE) return Promise.resolve();
+  const task = reminderQueue.then(async () => {
+    const p = prayers.preferences(), prayerItems = prayers.alerts(p);
+    let daily = [];
+    if (S.settings.hdDaily) {
+      try {
+        const items = [];
+        const [nw, qd] = await Promise.race([
+          Promise.all([hadith.book('nawawi', 1), hadith.book('qudsi', 1)]),
+          new Promise((_,reject) => setTimeout(() => reject(Error('Hadith timeout')), 5000))
+        ]);
+        const day = new Date(); day.setHours(7, 0, 0, 0); if (day <= new Date()) day.setDate(day.getDate() + 1);
+        for (let i = 0; i < 30; i++, day.setDate(day.getDate() + 1)) {
+          const d = hadith.daily(day.getTime()), h = (d.k === 'nawawi' ? nw : qd).find(x => x.n === d.n); if (!h) continue;
+          items.push({ at: day.getTime(), title: 'Hadith of the day', body: `${hdLead(h.en)}\n— ${hdRef(d.k, d.n)}`, route: `hadith/${d.k}/1` });
+        }
+        daily = items;
+        try { localStorage.setItem('fof.daily.cache', JSON.stringify(items)); } catch {}
+      } catch {
+        try { daily = JSON.parse(localStorage.getItem('fof.daily.cache') || '[]').filter(t => t.at > Date.now()); } catch {}
+        if (!daily.length && !p.enabled && !asked && !editingPrayer) return;
+      }
     }
-    const r = await NATIVE.dailyHadith({ items });
-    if (asked) toast(r?.denied ? 'Allow notifications for Fof Music in Settings to get these' : 'You’ll get the hadith of the day each morning at 7');
-  } catch (e) { console.warn('daily hadith', e); if (asked) toast('Update the Fof Music iPhone app with iloader to turn this on'); }
+    // The bridge uses the millisecond timestamp as ID, then schedules by minute.
+    const occupied = new Set(prayerItems.map(t => t.at));
+    for (const t of daily) if (occupied.has(t.at)) t.at++;
+    const items = [...prayerItems, ...daily].sort((a,b)=>a.at-b.at).slice(0,60);
+    const result = await NATIVE.dailyHadith({ items });
+    if (asked && S.settings.hdDaily) toast(result?.denied ? 'Allow notifications in iPhone Settings' :
+      daily.length ? 'Hadith reminders on for 7 AM' : 'Reconnect to refresh Hadith reminders');
+    if (!result?.denied && result?.scheduled !== items.length) throw Error('Incomplete reminder schedule');
+    return { ...result, lastPrayer: items.filter(t=>t.route==='settings/prayers').pop()?.at };
+  });
+  reminderQueue = task.catch(() => {});
+  if (asked) task.catch(() => toast('Could not update iPhone reminders'));
+  return task;
 }
 function hdVoiceSheet() {
   sheet(`<div class="q-vs"><div class="q-vs-ref">Narrator for hadith</div><div class="settings-group q-vs-acts">${[['american', 'Deep American'], ['british', 'Deep British']].map(([v, l]) => `<button class="set-row" data-action="hd-set-voice" data-id="${v}" data-close><span>${l}</span>${hdVoice() === v ? icon('check') : ''}</button>`).join('')}</div>
