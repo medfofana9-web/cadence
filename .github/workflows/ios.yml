@@ -1,7 +1,7 @@
 name: Build iPhone app
 
-# Builds the Fof Music iPhone shell (mobile/) and publishes it for SideStore.
-# The app loads the live Fof Music site, so everyday changes need no new build; this only runs when mobile/ changes.
+# Builds the FOF Music iPhone shell (mobile/) and publishes it for SideStore.
+# The app loads the live FOF Music site, so everyday changes need no new build; this only runs when mobile/ changes.
 on:
   push:
     branches: [main]
@@ -56,6 +56,7 @@ jobs:
           ldid -Sapp.entitlements "$APP/App"
           cd ../App && rm -f FofMusic.ipa && zip -qry FofMusic.ipa Payload && ls -la FofMusic.ipa
       - name: Try it in the iPhone simulator
+        timeout-minutes: 6
         working-directory: mobile/ios/App
         continue-on-error: true
         run: |
@@ -83,15 +84,15 @@ jobs:
           DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           cat > sidestore-source.json <<JSON
           {
-            "name": "Fof Music",
+            "name": "FOF Music",
             "identifier": "com.fof.music.source",
             "sourceURL": "https://github.com/$R/releases/download/ios/sidestore-source.json",
             "apps": [{
-              "name": "Fof Music",
+              "name": "FOF Music",
               "bundleIdentifier": "com.fof.music.ios",
-              "developerName": "Fof",
+              "developerName": "FOF",
               "subtitle": "Your music, on your iPhone",
-              "localizedDescription": "Fof Music: your own songs, playlists and podcasts, with background playback and lock-screen controls.",
+              "localizedDescription": "FOF Music: your own songs, playlists and podcasts, with background playback and lock-screen controls.",
               "iconURL": "https://raw.githubusercontent.com/$R/main/icons/icon-512.png",
               "tintColor": "#E50914",
               "versions": [{
@@ -106,5 +107,5 @@ jobs:
             "news": []
           }
           JSON
-          gh release view ios -R "$R" >/dev/null 2>&1 || gh release create ios -R "$R" --title "Fof Music for iPhone" --notes "Add this to SideStore: https://github.com/$R/releases/download/ios/sidestore-source.json" --latest=false
+          gh release view ios -R "$R" >/dev/null 2>&1 || gh release create ios -R "$R" --title "FOF Music for iPhone" --notes "Add this to SideStore: https://github.com/$R/releases/download/ios/sidestore-source.json" --latest=false
           gh release upload ios FofMusic.ipa FofMusic-basic.ipa sidestore-source.json -R "$R" --clobber
