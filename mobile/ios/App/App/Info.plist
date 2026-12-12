@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Fof Music</string>
+        <string>FOF Music</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -52,7 +52,7 @@
 		<string>arm64</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Fof Music listens while you sleep and keeps short clips of snoring or talking, only if you turn on Record my sleep.</string>
+	<string>FOF Music listens while you sleep and keeps short clips of snoring or talking, only if you turn on Record my sleep.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

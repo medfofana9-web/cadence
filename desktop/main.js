@@ -1,4 +1,4 @@
-// Fof Music for Mac
+// FOF Music for Mac
 // - opens at login, quietly, and keeps playing when the window is closed
 // - imports new songs from your music folders in the background (no browser tab needed)
 // - menu bar mini player; the keyboard's play/pause/next keys work through macOS Now Playing
@@ -89,7 +89,7 @@ function watchAll() {
 function createWindow(hidden) {
   win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 900, minHeight: 600, show: !hidden,
-    title: 'Fof Music', titleBarStyle: 'hiddenInset', backgroundColor: '#0a0a0b',
+    title: 'FOF Music', titleBarStyle: 'hiddenInset', backgroundColor: '#0a0a0b',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, contextIsolation: true, sandbox: true },
   });
   win.webContents.setUserAgent(win.webContents.getUserAgent() + ' FofMusicDesktop/1');
@@ -125,7 +125,7 @@ function buildMenu() {
     { label: 'Fof Flow', click: () => control('flow') },
     { type: 'separator' },
     ...(narrator.status().busy ? [{ label: `Narrating ${short(narrator.status().book, 30)}`, enabled: false }, { label: narrator.status().line, enabled: false }, { type: 'separator' }] : []),
-    { label: 'Open Fof Music', click: show },
+    { label: 'Open FOF Music', click: show },
     { label: 'Check for new songs', click: () => scan(true) },
     { label: 'Audiobooks', submenu: [
       { label: 'Add a book…', click: () => narrator.addBook(win) },
@@ -141,11 +141,11 @@ function buildMenu() {
     { label: 'Show song in menu bar', type: 'checkbox', checked: cfg.showTitle, click: m => { cfg.showTitle = m.checked; saveCfg(); paintTray(); } },
     { label: 'Open at login', type: 'checkbox', checked: cfg.openAtLogin, click: m => { cfg.openAtLogin = m.checked; saveCfg(); login(); } },
     { type: 'separator' },
-    { label: 'Quit Fof Music', accelerator: 'Command+Q', click: () => { quitting = true; app.quit(); } },
+    { label: 'Quit FOF Music', accelerator: 'Command+Q', click: () => { quitting = true; app.quit(); } },
   ]);
   tray.setContextMenu(menu);
 }
-function paintTray() { if (!tray) return; tray.setTitle(cfg.showTitle && state.title ? ' ' + short(state.title, 22) : ''); tray.setToolTip(state.title ? `${state.title} · ${state.artist}` : 'Fof Music'); buildMenu(); }
+function paintTray() { if (!tray) return; tray.setTitle(cfg.showTitle && state.title ? ' ' + short(state.title, 22) : ''); tray.setToolTip(state.title ? `${state.title} · ${state.artist}` : 'FOF Music'); buildMenu(); }
 async function addFolder() {
   const r = await dialog.showOpenDialog({ properties: ['openDirectory'], message: 'Pick a folder where your songs are saved' });
   if (r.canceled || !r.filePaths[0]) return null;
@@ -189,9 +189,9 @@ app.on('activate', show);
 app.on('before-quit', () => { quitting = true; narrator.stop(); });
 app.on('window-all-closed', e => e.preventDefault());
 
-ipcMain.handle('open-limusic', (event, url) => {
+ipcMain.handle('open-fof-desktop', (event, url) => {
   if (!win || win.isDestroyed() || event.sender !== win.webContents ||
       !event.senderFrame || event.senderFrame !== win.webContents.mainFrame ||
       !event.senderFrame.url.startsWith(SITE)) return false;
-  return require('./limusic.cjs').openLiMusic(url);
+  return require('./handoff.cjs').openFofDesktop(url);
 });

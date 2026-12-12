@@ -1,6 +1,6 @@
 {
   "appId": "com.fof.music.ios",
-  "appName": "Fof Music",
+  "appName": "FOF Music",
   "webDir": "www",
   "server": {
     "url": "https://medfofana9-web.github.io/cadence/",

@@ -18,7 +18,7 @@ assert.equal(appleLink('javascript:alert(1)'), '');
 console.log('Catalog links passed');
 
 import { musicHandoff } from '../lib/catalog.js';
-import bridge from '../desktop/limusic.cjs';
+import bridge from '../desktop/handoff.cjs';
 const playlist = 'https://open.spotify.com/playlist/0123456789abcdefghijAB';
 assert.equal(musicHandoff(playlist + '?si=private'), playlist);
 assert.equal(musicHandoff(playlist.replace('open.', 'untrusted.')), '');
@@ -26,15 +26,15 @@ const video = musicHandoff('https://youtu.be/' + id + '?t=4m04s&si=private');
 assert.equal(video, 'https://www.youtube.com/watch?v=' + id + '&t=244s');
 for (const link of [playlist, video]) {
   let called = false;
-  assert.equal(await bridge.openLiMusic(link, (file, args, opts, done) => {
+  assert.equal(await bridge.openFofDesktop(link, (file, args, opts, done) => {
     called = true;
     assert.equal(file, '/usr/bin/open');
-    assert.deepEqual(args, ['-n', '-b', 'com.limusic.desktop', '--args', link]);
+    assert.deepEqual(args, ['-n', '-b', 'com.medfofana.fofmusic.desktop', '--args', link]);
     done(null);
   }), true);
   assert.ok(called);
 }
 for (const unsafe of [null, '--args', 'file:///etc', playlist + '?si=private', video + ';echo']) {
-  assert.equal(await bridge.openLiMusic(unsafe, () => assert.fail('unexpected launch')), false);
+  assert.equal(await bridge.openFofDesktop(unsafe, () => assert.fail('unexpected launch')), false);
 }
-console.log('LiMusic handoff passed');
+console.log('FOF Music Desktop handoff passed');

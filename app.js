@@ -1,8 +1,10 @@
+import {weekly} from './lib/weekly.js';
 import { appleLink, videoLink, musicHandoff } from './lib/catalog.js';
 import * as prayers from './lib/prayers.js';
 import { db, kv, persist, storageInfo, isQuotaError } from './lib/store.js';
 import * as meta from './lib/meta.js';
 import { findSong, fetchFirstImage, artistPhoto, artistTop, dz } from './lib/identify.js';
+import {connect as pairDesktop} from './lib/connect.js';
 import * as cloud from './lib/cloud.js';
 import { Engine, IS_IOS } from './lib/engine.js';
 import { NativeAudio } from './lib/native.js';
@@ -21,7 +23,7 @@ import * as barrett from './lib/barrett.js';
 /** The version these files belong to (stamped when published); a phone holding older files updates itself. */
 const BUILD = 'dev';
 problems.start(() => ({ route: (S?.route || '') + (S?.param ? '/' + S.param : ''), version: BUILD, signedIn: !!S?.user }));
-/** Running inside the Fof Music iPhone app rather than a browser. */
+/** Running inside the FOF Music iPhone app rather than a browser. */
 const IN_APP = !!window.Capacitor?.isNativePlatform?.() || /FofMusicApp/.test(navigator.userAgent);
 
 /* =====================================================================
@@ -95,7 +97,7 @@ const byAdded = (a, b) => (b.addedAt || 0) - (a.addedAt || 0);
 
 let toastT;
 function toast(msg, action) {
-  if (navigator.onLine && /couldn.t|could not|isn.t (available|reachable)|not available|unavailable|went wrong|failed/i.test(msg || '')) problems.report('shown', 'Fof Music showed: ' + msg);
+  if (navigator.onLine && /couldn.t|could not|isn.t (available|reachable)|not available|unavailable|went wrong|failed/i.test(msg || '')) problems.report('shown', 'FOF Music showed: ' + msg);
   const t = $('#toast');
   t.innerHTML = esc(msg) + (action ? ` <button class="toast-act">${esc(action[0])}</button>` : '');
   if (action) t.querySelector('button').onclick = () => { t.classList.remove('show'); action[1](); };
@@ -163,7 +165,7 @@ function ambient(colors) { return colors ? `--amb-base:${colors.base};--amb-glow
 /* =====================================================================
    Persistence
    ===================================================================== */
-/* Open Fof Music tabs and windows keep each other up to date, and only one of them does background work. */
+/* Open FOF Music tabs and windows keep each other up to date, and only one of them does background work. */
 const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('fof-music') : null;
 const tell = m => { try { tabs?.postMessage(m); } catch {} };
 let tabsT;
@@ -212,7 +214,7 @@ function applySettings() {
   document.querySelector('meta[name=theme-color]').content = r.dataset.theme === 'light' ? '#f6f5f3' : '#000000';
 }
 let quotaShown = 0;
-function quotaWarning() { if (Date.now() - quotaShown < 10000) return; quotaShown = Date.now(); toast('This device is out of space for Fof Music. Remove some songs or free up storage.'); }
+function quotaWarning() { if (Date.now() - quotaShown < 10000) return; quotaShown = Date.now(); toast('This device is out of space for FOF Music. Remove some songs or free up storage.'); }
 let syncWarned = 0;
 // Plain-English versions of the errors that can reach the screen
 function friendlyError(err, fallback = 'Something went wrong. Try again.') {
@@ -232,7 +234,7 @@ function syncFailed(e) {
   // "Failed to fetch" while the device says it's online is nearly always the network still waking up (Mac out of sleep,
   // phone back from the background): try again in 15 s and only warn if that fails too.
   if (navigator.onLine && /failed to fetch|load failed|networkerror|network connection was lost/i.test(String(e?.message || e)) && Date.now() - netBlipAt > 5 * 60000) { netBlipAt = Date.now(); syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 15000); return; }
-  syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 120000); if (Date.now() - syncWarned > 60000) { syncWarned = Date.now(); const msg = navigator.onLine ? 'Couldn’t sync just now. Changes are saved here and will sync later.' : 'You’re offline. Changes are saved on this device.'; if (navigator.onLine) problems.report('shown', 'Fof Music showed: ' + msg, `${e?.name || ''} ${e?.code || ''} ${e?.message || e}\n${e?.stack || ''}`); toast(msg); } }
+  syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 120000); if (Date.now() - syncWarned > 60000) { syncWarned = Date.now(); const msg = navigator.onLine ? 'Couldn’t sync just now. Changes are saved here and will sync later.' : 'You’re offline. Changes are saved on this device.'; if (navigator.onLine) problems.report('shown', 'FOF Music showed: ' + msg, `${e?.name || ''} ${e?.code || ''} ${e?.message || e}\n${e?.stack || ''}`); toast(msg); } }
 
 /* listening state that follows you between devices */
 const DEV = (() => {
@@ -397,6 +399,7 @@ function queueStatePush(now) {
 async function boot() {
   persist();
   S.settings = { ...DEFAULTS, ...(await kv.get('settings', {})) };
+  listeningGoal=(await kv.get('fof-goal',null))||listeningGoal;
   S.flowFeedback = (await kv.get('flowFeedback', {})) || {};
   if (!S.settings.fofRed) { S.settings.fofRed = true; if (S.settings.accent === 'coral') S.settings.accent = 'fof'; kv.set('settings', S.settings); } // one-time move to the FOF red
   applySettings();
@@ -502,7 +505,7 @@ async function renewReminder() {
   try {
     const i = await nat.info(); if (!i?.expires) return;
     const left = (new Date(i.expires) - Date.now()) / 864e5; if (left > 2) return;
-    toast(`Fof Music needs a refresh ${left < 1 ? 'today' : `in ${Math.ceil(left)} days`} or it stops opening`, ['Renew', () => nat.openSideStore()]);
+    toast(`FOF Music needs a refresh ${left < 1 ? 'today' : `in ${Math.ceil(left)} days`} or it stops opening`, ['Renew', () => nat.openSideStore()]);
   } catch {}
 }
 function seekWhenReady(t) { const el = engine.el; const go_ = () => { try { el.currentTime = t; } catch {} onTime(); }; el.readyState >= 1 ? go_() : el.addEventListener('loadedmetadata', go_, { once: true }); }
@@ -835,6 +838,7 @@ function render() {
 function afterRender() {
   if (S.route === 'search') { const i = $('#search-input'); if (i && document.activeElement !== i && !('ontouchstart' in window)) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
   if (S.route === 'search') { refreshDiscover(); refreshShows(); }
+  if (S.route === 'connect') paintRemote();
   if (S.route === 'import' && $('#drop')) bindImport();
   if (S.route === 'new') bindDiscover();
   if (S.route === 'podcasts') bindPodSearch();
@@ -1030,11 +1034,16 @@ function playCounts(filter) { const c = new Map(); for (const e of S.log) if (!f
 const countMemo = new Map();
 function memoCounts(key, filter) { const v = S.log.length + ':' + Math.floor(Date.now() / 36e5); const m = countMemo.get(key); if (m && m.v === v) return m.c; const c = playCounts(filter); countMemo.set(key, { v, c }); return c; }
 const isNight = e => { const h = new Date(e.at).getHours(); return h >= 22 || h < 4; };
+function recentVisibleSongs(){
+  const ids=new Set(musicOnly().map(t=>t.id));
+  return S.history.filter(id=>ids.has(id)).slice(0,50).map(id=>T(id));
+}
 const SMART = {
   'most-played': { title: 'Most Played', desc: 'The songs you play the most', get: ts => ts.filter(t => t.plays > 0).sort((a, b) => b.plays - a.plays || (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 50) },
-  'recently-played': { title: 'Recently Played', desc: 'What you’ve listened to lately', get: () => S.history.map(id => T(id)).filter(t => t && visible().includes(t)).slice(0, 50) },
+  'recently-played': { title: 'Recently Played', desc: 'What you’ve listened to lately', get: () => recentVisibleSongs() },
   'recently-added': { title: 'Recently Added', desc: 'Added in the last 30 days', get: ts => ts.filter(t => Date.now() - (t.addedAt || 0) < 30 * DAY).sort(byAdded) },
   'recently-loved': { title: 'Recently Loved', desc: 'Songs you liked in the last month', get: ts => ts.filter(t => t.liked && Date.now() - (t.likedAt || 0) < 30 * DAY).sort((a, b) => b.likedAt - a.likedAt) },
+  'this-week': { title: 'Your Week', desc: 'Most listened to this week, with rotating artists', get: ts => weekly(ts.filter(isSong),S.log) },
   'rediscover': { title: 'Rediscover', desc: 'Songs you loved but haven’t played in over a month', get: ts => ts.filter(t => (t.plays >= 2 || t.liked) && t.lastPlayed && Date.now() - t.lastPlayed > 30 * DAY).sort((a, b) => (b.plays || 0) - (a.plays || 0)) },
   'forgotten-favorites': { title: 'Forgotten Favorites', desc: 'Liked songs you haven’t played in 45 days', get: ts => ts.filter(t => t.liked && t.lastPlayed && Date.now() - t.lastPlayed > 45 * DAY) },
   'late-night': { title: 'Late Night', desc: 'What you play between 10 pm and 4 am', get: ts => { const c = memoCounts('night', isNight); return ts.filter(t => c.get(t.id)).sort((a, b) => c.get(b.id) - c.get(a.id)); } },
@@ -1241,7 +1250,7 @@ VIEWS.home = () => {
   ${topPicks(dailies, smartCards, mixes, liked)}
   ${contRow(cont)}
   ${S.wantNew ? (() => { const got = wants().filter(w => w.arrived).sort((a, b) => b.arrived - a.arrived).slice(0, S.wantNew); return `<a class="check-banner want-banner" href="#/import/want"><div class="cb-stack">${got.slice(0, 3).map(w => `<img src="${esc(w.art)}" alt="">`).join('')}</div><div><b>${count(S.wantNew)} from your Want list ${S.wantNew === 1 ? 'is' : 'are'} here</b><span>${esc(got.slice(0, 2).map(w => w.title).join(', '))}${S.wantNew > 2 ? ' and more' : ''}</span></div><svg class="chev"><use href="#i-back"/></svg></a>`; })() : ''}
-  ${(() => { const n = reviewList().length; return n ? `<a class="check-banner" href="#/review"><div class="cb-stack">${reviewList().slice(0, 3).map(t => `<img src="${artOf(t)}" alt="">`).join('')}</div><div><b>${count(n)} to check</b><span>Quick look at names Fof Music wasn’t sure about</span></div><svg class="chev"><use href="#i-back"/></svg></a>` : ''; })()}
+  ${(() => { const n = reviewList().length; return n ? `<a class="check-banner" href="#/review"><div class="cb-stack">${reviewList().slice(0, 3).map(t => `<img src="${artOf(t)}" alt="">`).join('')}</div><div><b>${count(n)} to check</b><span>Quick look at names FOF Music wasn’t sure about</span></div><svg class="chev"><use href="#i-back"/></svg></a>` : ''; })()}
   ${ctxTiles.length ? `<section class="section"><div class="section-head"><h2>Jump back in</h2></div><div class="tiles">${ctxTiles.join('')}</div></section>` : ''}
   ${recent.length ? shelf('Recently Played', recent.slice(0, 16).map((t, i) => trackCard(t, recentKey, i)).join(''), { more: 'smart/recently-played' }) : ''}
   ${shelf('Made for You', [
@@ -1260,8 +1269,108 @@ VIEWS.home = () => {
 };
 const HOME_F = [['all', 'All'], ['music', 'Music'], ['podcasts', 'Podcasts'], ['books', 'Books'], ['quran', 'Quran']];
 function firstName() { const n = S.settings.name || S.user?.user_metadata?.full_name || S.user?.user_metadata?.name || ''; return String(n).trim().split(/\s+/)[0] || ''; }
+let remote=null, remoteState=null, seenMac=0, pairTimer, pendingMove, pairGeneration=0, waiting=false, online=false;
+function unpairMac(){
+  pairGeneration++; clearInterval(pairTimer); void remote?.close();
+  remote=null; remoteState=null; seenMac=0; pendingMove=null; waiting=false; online=false;
+}
+const macLive=()=>online && Date.now()-seenMac<15000;
+VIEWS.connect=()=>`${back()}<div class="page-head"><h1>FOF Connect</h1></div>
+<section class="fof-pair"><div class="eyebrow">Mac player</div>
+${remote||waiting?`<p id="pair-status" role="status">Waiting for your Mac…</p>
+<div id="pair-controls" hidden><h2 id="pair-title"></h2><p id="pair-artist"></p>
+<input id="pair-seek" type="range" min="0" aria-label="Seek on Mac"><p id="pair-time"></p>
+<div class="pair-row"><button class="btn" data-mac="previous">Previous</button><button class="btn primary" data-mac="toggle">Play</button><button class="btn" data-mac="next">Next</button></div>
+<div class="pair-row"><button class="btn" data-mac="pull">Play here</button><button class="btn" data-mac="push">Send to Mac</button></div>
+<p>Switch devices with songs saved in both libraries.</p></div>
+<button class="btn" data-mac="end">Disconnect</button>`:
+`<h2>Control your Mac</h2><p>Open Personal library in FOF Music on your Mac and start FOF Connect. Enter the code here to pair.</p>
+<form id="pair-form"><input type="text" placeholder="XXXX XXXX XXXX XXXX" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code" required><button class="btn primary">Pair with Mac</button></form>`}
+</section>`;
+function paintRemote(){
+  if(!$('#pair-status'))return;
+  const live=macLive(), m=remoteState;
+  $('#pair-status').textContent=live?'Connected to Mac':online?'Waiting for your Mac. Check the code if this continues.':'Connecting…';
+  $('#pair-controls').hidden=!live;
+  if(!live||!m)return;
+  $('#pair-title').textContent=m.title||'Nothing playing';
+  $('#pair-artist').textContent=m.artist||'';
+  const bar=$('#pair-seek');
+  if(document.activeElement!==bar&&!bar.matches(':active')){bar.max=m.duration||0;bar.value=m.time||0;}
+  bar.disabled=!(m.duration>0);
+  $('#pair-time').textContent=fmt(m.time)+' / '+fmt(m.duration);
+  $('[data-mac="toggle"]').textContent=m.paused?'Play':'Pause';
+  $('[data-mac="pull"]').disabled=!m.track||!S.tracks.has(m.track);
+  $('[data-mac="push"]').disabled=!current()?.cloud;
+}
+async function pairMac(code){
+  unpairMac(); const gen=pairGeneration; waiting=true; render();
+  try{
+    const client=await cloud.sb();
+    if(gen!==pairGeneration)return;
+    if(!client)throw Error();
+    const ch=await pairDesktop(client,code,m=>{
+      if(gen!==pairGeneration)return;
+      if(m.op==='state'){seenMac=Date.now();remoteState=m;paintRemote();}
+      if(m.op==='received'&&pendingMove?.id===m.track&&pendingMove.until>Date.now()){
+        if(current()?.id===m.track)pausePlayback();
+        pendingMove=null;toast('Playing on Mac');
+      }
+      if(m.op==='missing'&&pendingMove){pendingMove=null;toast('Refresh your personal library on Mac.');}
+    }, ok=>{if(gen===pairGeneration){online=ok;if(ok)void remote?.send({op:'hello'});paintRemote();}});
+    if(gen!==pairGeneration){void ch.close();return;}
+    remote=ch;waiting=false;
+    function poll(){
+      void ch.send({op:'hello'});paintRemote();
+      if(pendingMove&&pendingMove.until<Date.now()){pendingMove=null;toast('Mac did not confirm playback.');}
+    }
+    poll(); pairTimer=setInterval(poll,6000);
+  }catch(e){
+    if(gen!==pairGeneration)return;
+    unpairMac();if(S.route==='connect')render();
+    toast(e.message?.startsWith('Enter all')?e.message:'Could not connect. Check your internet connection.');
+  }
+}
+async function controlMac(op,time){
+  if(op==='end'){unpairMac();render();return;}
+  if(!macLive()||!remoteState)return toast('Waiting for your Mac');
+  const m=remoteState,gen=pairGeneration;
+  if(op==='pull'){
+    if(!m.track||!S.tracks.has(m.track))return;
+    P.resumeId=m.track;P.resumeAt=Math.max(0,Number(m.time)||0);
+    const next=Array.isArray(m.next)?m.next.filter(id=>S.tracks.has(id)).slice(0,20):[];
+    await playList([m.track,...next],0,{ordered:true,context:'FOF Connect'});
+    for(let i=0;i<80;i++){
+      if(gen!==pairGeneration||current()?.id!==m.track||remoteState?.track!==m.track)return;
+      if(!engine.el.paused && engine.el.currentTime>0){op='pause';break;}
+      await new Promise(resolve=>setTimeout(resolve,150));
+    }
+    if(op==='pull')return toast('Playback here could not be confirmed.');
+  }
+  if(op==='toggle')op=m.paused?'play':'pause';
+  let message={op,time};
+  if(op==='push'){
+    const t=current(); if(!t?.cloud)return;
+    pendingMove={id:t.id,until:Date.now()+16000};
+    message={op:'transfer',track:t.id,time:spotNow(),next:P.queue.slice(P.idx+1,P.idx+21).filter(id=>S.tracks.get(id)?.cloud)};
+  }
+  if(!await remote?.send(message))toast('Command did not reach the connection.');
+}
+document.addEventListener('submit',e=>{
+  if(e.target.id!=='pair-form')return;
+  e.preventDefault();void pairMac(e.target.querySelector('input').value);
+});
+document.addEventListener('click',e=>{
+  const op=e.target.closest('[data-mac]')?.dataset.mac;
+  if(op)void controlMac(op);
+});
+document.addEventListener('change',e=>{
+  if(e.target.id==='pair-seek'){e.target.blur();void controlMac('seek',Number(e.target.value));}
+});
+
 function homeHead() {
-  return `<div class="page-head home-head am-head"><h1>Home</h1>${avatarLink()}</div>`;
+  return `<div class="page-head home-head am-head"><h1>Home</h1>${avatarLink()}</div>
+  <nav class="fof-links" aria-label="Quick access"><a href="#/connect">FOF Connect</a><button data-action="flow">Flow</button><a href="#/drive">Drive</a><a href="#/quran">Quran</a><a href="#/podcasts">Podcasts</a></nav>`;
 }
 /** Round initials button in the top corner, like Apple Music's account button. Opens Settings. */
 function avatarLink() {
@@ -1488,12 +1597,12 @@ VIEWS.search = () => {
   }
   if (/^https?:\/\//i.test(q.trim())) {
     const video = videoLink(q), link = musicHandoff(q);
-    const handoff = link && window.fofDesktop?.openLiMusic;
+    const handoff = link && window.fofDesktop?.openFofDesktop;
     const primary = video ? `<button class="btn primary sr-item" data-action="video-listen">Open YouTube player${video.seconds ? ' at ' + fmt(video.seconds) : ''}</button>`
       : link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open in Spotify ↗</a>`
       : '<p class="muted">Paste a YouTube video or Spotify link, or search by name.</p>';
     return `<div class="page-head"><h1>Search</h1></div>${input}<section class="section"><div class="chips">${primary}
-      ${handoff ? '<button class="btn" data-action="limusic">Open in LiMusic ↗</button>' : ''}</div></section>`;
+      ${handoff ? '<button class="btn" data-action="fof-desktop">Open in FOF Music Desktop ↗</button>' : ''}</div></section>`;
   }
   const filter = S.searchView || 'all';
   const tabs = `<div class="chips" aria-label="Search filters">${[['all', 'All'], ['library', 'In Library'], ['discover', 'Songs online'], ['shows', 'Podcasts']].map(([key, label]) => `<button class="chip ${key === filter ? 'on' : ''}" aria-pressed="${key === filter}" data-action="search-view" data-view="${key}">${label}</button>`).join('')}</div>`;
@@ -1721,7 +1830,7 @@ VIEWS.playlist = () => {
     ${p.tracks.length ? `<div class="toolbar"><div class="seg">${[['custom', 'Custom order'], ['title', 'Title'], ['artist', 'Artist'], ['added', 'Recently added']].map(([k, l]) => `<button class="${k === sort ? 'on' : ''}" data-action="pl-sort" data-pl="${p.id}" data-sort="${k}">${l}</button>`).join('')}</div>
       <div class="filter-box"><svg><use href="#i-search"/></svg><input class="input" id="pl-filter" data-pl="${p.id}" placeholder="Find in playlist" value="${esc(f)}"></div></div>
       ${trackRows(ts, { context: p.name, key: 'pl:' + p.id, sortable: canDrag ? 'pl:' + p.id : '', cols: ['album', 'added'] })}` : ''}
-    ${p.missing?.length ? `<section class="section"><div class="section-head"><div><h2>Not in your library yet</h2><div class="section-sub">${p.missing.length} from your Apple Music playlist. Add them to Fof Music and they drop into this playlist on their own.</div></div><button class="btn small ghost" data-action="copy-missing" data-pl="${p.id}">Copy list</button></div>
+    ${p.missing?.length ? `<section class="section"><div class="section-head"><div><h2>Not in your library yet</h2><div class="section-sub">${p.missing.length} from your Apple Music playlist. Add them to FOF Music and they drop into this playlist on their own.</div></div><button class="btn small ghost" data-action="copy-missing" data-pl="${p.id}">Copy list</button></div>
       <div class="missing-list">${p.missing.map(m => `<div class="miss"><span class="ellipsis">${esc(m.title)}</span><span class="muted ellipsis">${esc(m.artist || '')}</span></div>`).join('')}</div></section>` : ''}`;
 };
 VIEWS.smart = () => {
@@ -1780,7 +1889,7 @@ VIEWS.insights = () => {
   const peak = hoursArr.indexOf(Math.max(...hoursArr));
   const tsKey = listKey(topSongs.map(([id]) => id), 'Your top songs');
   const maxA = topArtists[0]?.[1] || 1;
-  return `${back()}<div class="page-head"><div><div class="eyebrow">Insights</div><h1>Your listening</h1><div class="lede">Based only on songs you’ve actually played in Fof Music.</div></div></div>
+  return `${back()}<div class="page-head"><div><div class="eyebrow">Insights</div><h1>Your listening</h1><div class="lede">Based only on songs you’ve actually played in FOF Music.</div></div></div>
     <div class="stats">
       <div class="stat"><b>${hours(secs)}</b><span>Total listening</span></div>
       <div class="stat"><b>${hours(thisMonth.reduce((a, e) => a + (e.s || 0), 0))}</b><span>This month</span></div>
@@ -1799,7 +1908,7 @@ VIEWS.insights = () => {
 };
 
 /* =====================================================================
-   Review tray: songs Fof Music isn't sure about
+   Review tray: songs FOF Music isn't sure about
    ===================================================================== */
 function needsReview(t, always = false) {
   if (t.reviewed || t.edited) return false;
@@ -1882,7 +1991,7 @@ VIEWS.review = () => {
   return `${back()}<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs to Name</h1><div class="lede">Not found in Apple Music, Deezer or by sound. Fix the name or keep it.</div></div>
     ${list.length > 1 ? `<button class="btn ghost" data-action="rv-all">Keep all</button>` : ''}</div>
     <datalist id="artist-list">${artists.map(a => `<option value="${esc(a)}">`).join('')}</datalist>
-    ${list.length ? `<div class="rv-list">${list.map(reviewRow).join('')}</div>` : '<div class="empty-state small"><div class="empty-mark"><svg><use href="#i-check"/></svg></div><h2>All clear</h2><p>Every song has a name and artist Fof Music is confident about.</p></div>'}`;
+    ${list.length ? `<div class="rv-list">${list.map(reviewRow).join('')}</div>` : '<div class="empty-state small"><div class="empty-mark"><svg><use href="#i-check"/></svg></div><h2>All clear</h2><p>Every song has a name and artist FOF Music is confident about.</p></div>'}`;
 };
 async function saveReview(id, { approve = false } = {}) {
   const t = T(id); const row = document.querySelector(`[data-rv="${id}"]`); if (!t || !row) return;
@@ -2029,7 +2138,7 @@ async function filesFromDrop(dt) {
 const within = (p, ms, fallback) => Promise.race([Promise.resolve(p).catch(() => fallback), new Promise(r => setTimeout(() => r(fallback), ms))]);
 async function importFiles(files, { retry = false, background = false } = {}) {
   const audio = files.filter(f => meta.AUDIO_EXT.test(f.name) || f.type.startsWith('audio/'));
-  if (!audio.length) { toast(files.length ? 'No songs found there. Fof Music reads MP3, M4A, AAC, FLAC and WAV.' : 'Nothing selected'); return; }
+  if (!audio.length) { toast(files.length ? 'No songs found there. FOF Music reads MP3, M4A, AAC, FLAC and WAV.' : 'Nothing selected'); return; }
   if (IMP.running) { toast('Still importing. Wait for it to finish first.'); return; }
   if (S.route !== 'import' && !background) go('import');
   if (!retry) Object.assign(IMP, { jobs: [], found: 0, added: 0, skipped: 0, failed: 0, maybeDup: 0 });
@@ -2533,7 +2642,7 @@ async function moveOutOfFolder(t) {
     return true;
   } catch (e) { console.warn('move out of folder', e); return false; }
 }
-/** Looks through the connected folder (and its subfolders) for songs Fof Music hasn't seen and imports them quietly. */
+/** Looks through the connected folder (and its subfolders) for songs FOF Music hasn't seen and imports them quietly. */
 function scanFolder(o = {}) { return oneTab('scan', () => scanFolderNow(o)); }
 async function scanFolderNow({ user = false } = {}) {
   if (!S.folder || scanning || IMP.running) return;
@@ -2622,9 +2731,9 @@ VIEWS.settings = () => {
       <div class="set-row"><div class="lbl"><b>Export my data</b><span>A file with your library details, playlists and listening history (no audio)</span></div><button class="btn" data-action="export">Export</button></div>
       <div class="set-row"><div class="lbl"><b>Delete everything on this device</b><span>Removes all songs, artwork and history saved in this browser</span></div><button class="btn danger" data-action="wipe-device">Delete</button></div>
       ${S.user ? `<div class="set-row"><div class="lbl"><b>Delete my cloud library</b><span>Permanently removes your songs, playlists and history from the cloud</span></div><button class="btn danger" data-action="wipe-cloud">Delete</button></div>` : ''}</div>
-      <p class="fine">What Fof Music stores: your song files and artwork, song details, playlists, likes, play counts and a log of what you played and when. On this device it lives in your browser’s storage. When you’re signed in, a copy is kept in your private cloud library so your other devices can use it. Nothing is shared with anyone else.</p>`,
+      <p class="fine">What FOF Music stores: your song files and artwork, song details, playlists, likes, play counts and a log of what you played and when. On this device it lives in your browser’s storage. When you’re signed in, a copy is kept in your private cloud library so your other devices can use it. Nothing is shared with anyone else.</p>`,
     about: () => `<div class="settings-group">
-      <div class="set-row"><div class="lbl"><b>Fof Music</b><span>Version ${esc((S.version || 'dev').slice(0, 7))}</span></div><button class="btn" data-action="check-update">Check for updates</button></div>
+      <div class="set-row"><div class="lbl"><b>FOF Music</b><span>Version ${esc((S.version || 'dev').slice(0, 7))}</span></div><button class="btn" data-action="check-update">Check for updates</button></div>
       <div class="set-row"><div class="lbl"><b>Keyboard shortcuts</b><span>Space play/pause · ← → skip 10s · Shift ← → previous/next · L like · / search · Q up next</span></div></div>
       <div class="set-row"><div class="lbl"><b>Where artwork and lyrics come from</b><span>Artwork and song details: Apple’s public iTunes Search. Lyrics: LRCLIB, a free community lyrics library. Only songs they have are matched.</span></div></div></div>`,
   }[tab]();
@@ -3011,7 +3120,7 @@ function onTime() {
   if (!el.paused && S.user && Date.now() - (P.pushedAt || 0) > 90000) queueStatePush(); // other devices see roughly where you are
   paintTime(); qTick(c); hdTick(c);
   const t = current();
-  if (P.listen && !el.paused) { const now = performance.now(); if (P.tick) P.listen.s += Math.min((now - P.tick) / 1000, 1.5); P.tick = now; }
+  if (P.listen && !el.paused) { const now = performance.now(); if (P.tick) { const elapsed=Math.min((now-P.tick)/1000,1.5); P.listen.s+=elapsed; countRecitation(elapsed); } P.tick = now; }
   if (t && !t.ext && !P.counted && d && c > Math.min(30, d * .5)) { P.counted = true; t.plays = (t.plays || 0) + 1; t.lastPlayed = Date.now(); saveTrack(t); addHistory(t.id); }
   if (P.lyrics?.lines && P.panel === 'lyrics' && $('#now').classList.contains('open')) syncLyrics(c);
   if (P.sleepAt) { if (Date.now() >= P.sleepAt) { el.pause(); clearSleep(); toast('Sleep timer ended'); } else $('#sleep-btn span').textContent = fmt((P.sleepAt - Date.now()) / 1000); }
@@ -3406,7 +3515,7 @@ async function mcTextPanel(t, box) {
     if (current()?.id !== t.id || P.panel !== 'lyrics') return;
   }
   const d = mcText.get(key);
-  if (!d || (!d.sum && !d.tx?.length)) { P.lyrics = null; box.innerHTML = `<div class="lyrics plain pod-notes"><h3>${esc(t.title)}</h3><p>${window.Capacitor?.Plugins?.CapacitorHttp ? 'Muslim Central hasn’t published a summary or transcript for this lecture yet.' : 'The summary and transcript open in the Fof Music iPhone app. Muslim Central doesn’t let web pages load them.'}</p></div>`; return; }
+  if (!d || (!d.sum && !d.tx?.length)) { P.lyrics = null; box.innerHTML = `<div class="lyrics plain pod-notes"><h3>${esc(t.title)}</h3><p>${window.Capacitor?.Plugins?.CapacitorHttp ? 'Muslim Central hasn’t published a summary or transcript for this lecture yet.' : 'The summary and transcript open in the FOF Music iPhone app. Muslim Central doesn’t let web pages load them.'}</p></div>`; return; }
   if (P.lyrics?.id !== t.id || !box.querySelector('.mc-text')) {
     const lines = (d.tx || []).map(([ms, text]) => ({ t: ms / 1000, text }));
     P.lyrics = lines.length ? { id: t.id, book: true, lines } : null; P.lyricLine = -1;
@@ -3733,7 +3842,7 @@ async function removeLocal(id) {
 }
 function confirmDelete(id, { duplicate = false } = {}) {
   const t = T(id);
-  confirmSheet(`Remove “${t.title}”?`, `It’s removed from Fof Music${S.user && t.cloud ? ' on all your devices' : ''}.${S.folder ? ` Its file moves out of “${S.folder.name}” into a “${REMOVED_DIR}” folder, so it isn’t added again.` : ' The original file on your computer is not touched.'}`, 'Remove', async () => {
+  confirmSheet(`Remove “${t.title}”?`, `It’s removed from FOF Music${S.user && t.cloud ? ' on all your devices' : ''}.${S.folder ? ` Its file moves out of “${S.folder.name}” into a “${REMOVED_DIR}” folder, so it isn’t added again.` : ' The original file on your computer is not touched.'}`, 'Remove', async () => {
     const move = moveOutOfFolder(t);
     const moved = await (duplicate ? within(move, 5000, false) : move);
     await removeLocal(id);
@@ -3966,7 +4075,7 @@ async function uploadLocal({ quiet = false } = {}) {
   if (n || !quiet) toast(`${count(n)} now on all your devices` + (failed ? ` · ${failed} couldn't upload, will retry` : '')); render();
 }
 function exportData() {
-  const data = { exportedAt: new Date().toISOString(), app: 'Fof Music', songs: [...S.tracks.values()].map(({ colors, ...t }) => t), playlists: [...S.playlists.values()], listeningLog: S.log, recentlyPlayed: S.history, settings: S.settings };
+  const data = { exportedAt: new Date().toISOString(), app: 'FOF Music', songs: [...S.tracks.values()].map(({ colors, ...t }) => t), playlists: [...S.playlists.values()], listeningLog: S.log, recentlyPlayed: S.history, settings: S.settings };
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   a.download = `cadence-export-${new Date().toISOString().slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -4194,11 +4303,11 @@ document.addEventListener('click', async e => {
         if (link) openOnlinePlayer('apple', 'Apple Music preview', link.replace('https://music.', 'https://embed.music.'), link);
         return;
       }
-      case 'limusic': {
+      case 'fof-desktop': {
         const link = musicHandoff(S.param);
-        if (!link || !window.fofDesktop?.openLiMusic) return;
-        const opened = await window.fofDesktop.openLiMusic(link).catch(() => false);
-        if (!opened) return toast('Could not open LiMusic. Check that it is installed on this Mac.');
+        if (!link || !window.fofDesktop?.openFofDesktop) return;
+        const opened = await window.fofDesktop.openFofDesktop(link).catch(() => false);
+        if (!opened) return toast('Could not open FOF Music Desktop. Check that it is installed on this Mac.');
         dzStop(false);
         if (!engine.el.paused) engine.el.pause();
         return;
@@ -4245,7 +4354,7 @@ document.addEventListener('click', async e => {
         authGeneration++;
         try {
           await authRecovery;
-          await cloud.signOut();
+          unpairMac(); await cloud.signOut();
           await kv.set('authBackup', null);
           S.user = null;
           authNoticeShown = false;
@@ -4597,7 +4706,7 @@ async function epubInfo(file) {
     return { title, author, cover, about };
   } catch (e) { console.warn('epub', e); return {}; }
 }
-/** Phone (or any device): the book goes to your private cloud storage; Fof Music on your Mac picks it up and narrates it. */
+/** Phone (or any device): the book goes to your private cloud storage; FOF Music on your Mac picks it up and narrates it. */
 function sendBook(f) {
   if (!/\.(epub|pdf)$/i.test(f.name)) return toast('Pick an EPUB or PDF book');
   const name = f.name.replace(/\.(epub|pdf)$/i, '').replace(/\s*\((?:z-lib|z-library|1lib)[^)]*\)\s*$/i, '').trim();
@@ -5535,6 +5644,41 @@ async function enPlay() {
   else { const last = S.history.find(id => id.startsWith('pod:sb-')); const t = last && S.ext.get(last); if (t?.surah) i = t.surah - 1; }
   await playList(all.map(t => t.id), i, { context: barrett.TITLE, ctxRoute: 'english', mode: 'podcast', ordered: true });
 }
+let listeningGoal={minutes:0,seconds:0,day:''};
+function goalToday(){
+  const day=new Date().toDateString();
+  if(listeningGoal.day!==day){listeningGoal.day=day;listeningGoal.seconds=0;}
+  return listeningGoal;
+}
+function goalCard(){
+  const g=goalToday();
+  return `<div class="fof-goal"><label>Daily listening goal
+  <select id="goal-minutes">${[0,5,10,15,20,30,45,60].map(n=>`<option value="${n}" ${g.minutes===n?'selected':''}>${n?n+' min':'Off'}</option>`).join('')}</select></label>
+  <div id="goal-meter" ${g.minutes?'':'hidden'}><progress aria-label="Quran listening today" value="${Math.floor(g.seconds)}" max="${g.minutes*60||1}"></progress><span></span></div></div>`;
+}
+function updateGoal(){
+  const box=$('#goal-meter'),g=goalToday();
+  if(!box)return;
+  box.hidden=!g.minutes;
+  const bar=box.querySelector('progress');bar.max=g.minutes*60||1;bar.value=g.seconds;
+  box.querySelector('span').textContent=fmt(g.seconds)+' today on this device'+(g.minutes&&g.seconds>=g.minutes*60?' · Goal reached':'');
+}
+document.addEventListener('change',e=>{
+  if(e.target.id!=='goal-minutes')return;
+  listeningGoal.minutes=Number(e.target.value);
+  if(!listeningGoal.minutes)listeningGoal.seconds=0;
+  kv.set('fof-goal',listeningGoal);updateGoal();
+});
+function countRecitation(elapsed){
+  if(!listeningGoal.minutes||playCtx(current())!=='quran')return;
+  const g=goalToday(),previous=Math.floor(g.seconds);
+  g.seconds+=elapsed;
+  if(previous!==Math.floor(g.seconds)){
+    if(S.route==='quran')updateGoal();
+    if(Math.floor(previous/5)!==Math.floor(g.seconds/5))kv.set('fof-goal',g);
+  }
+}
+
 VIEWS.quran = () => {
   if (S.param) { const [n, v] = String(S.param).split('.').map(Number); if (v) QR.scrollTo = v; return quranReader(n); }
   const list = qList(), spot = S.quranSpot, r = rec(); qRecs();
@@ -5554,7 +5698,7 @@ VIEWS.quran = () => {
     body = saved.length ? `<div class="settings-group q-list">${saved.map(x => { const s = list?.[x.s - 1]; const a = QR.text.get(x.s)?.[x.v - 1]; if (!a) qText(x.s);
       return `<a class="q-saved" href="#/quran/${x.s}.${x.v}"><div class="q-saved-ref">${esc(s?.englishName || 'Surah ' + x.s)} · ${x.v}</div>${a ? `<div class="q-saved-ar" dir="rtl" lang="ar">${esc(a.ar)}</div><div class="q-saved-en">${esc(a.en)}</div>` : ''}</a>`; }).join('')}</div>` : `<div class="empty-state small"><h2>No saved verses yet</h2><p>Press and hold any verse to save it here.</p></div>`;
   }
-  return `<div class="page-head"><h1>Quran</h1></div>${hdTop('quran')}
+  return `<div class="page-head"><h1>Quran</h1></div>${hdTop('quran')}${goalCard()}
     ${sname ? `<div class="q-continue" data-action="q-resume"><div><div class="q-c-eyebrow">Continue · ${esc(recById(spot.reciter || reciterId())?.name || r.name)}</div><div class="q-c-t">${esc(sname.englishName)}</div><div class="q-c-s">Verse ${spot.ayah} of ${sname.numberOfAyahs}</div><div class="q-c-bar"><i style="width:${Math.max(2, spot.ayah / sname.numberOfAyahs * 100)}%"></i></div></div><span class="q-c-play">${icon('play')}</span></div>` : ''}
     ${d?.ar ? `<a class="q-daily" href="#/quran/${d.s}.${d.v}"><div class="q-daily-ref">Verse of the day · ${esc(d.name)} ${d.v}</div><div class="q-daily-ar" dir="rtl" lang="ar">${esc(d.ar)}</div><div class="q-daily-en">${esc(d.en)}</div></a>` : ''}
     ${enCard()}
@@ -6013,6 +6157,7 @@ function qSave(n, v) {
   kv.set('quranSaved', S.quranSaved); queueStatePush(); render();
 }
 function bindQuran() {
+  updateGoal();
   const f = $('#q-find'); if (f && !f._b) { f._b = true; f.addEventListener('input', () => { QR.q = f.value; const pos = f.selectionStart; render(); const g = $('#q-find'); g?.focus(); try { g.setSelectionRange(pos, pos); } catch {} }); }
   const rf = $('#rec-find'); if (rf && !rf._b) { rf._b = true; rf.addEventListener('input', () => { QR.rq = rf.value; const pos = rf.selectionStart; render(); const g = $('#rec-find'); g?.focus(); try { g.setSelectionRange(pos, pos); } catch {} }); }
   const box = $('.q-verses'); if (box && !box._b) {
@@ -6146,7 +6291,7 @@ function replayStory() {
   el.addEventListener('click', e => {
     const b = e.target.closest('[data-rs]');
     if (b?.dataset.rs === 'close') return close();
-    if (b?.dataset.rs === 'share') { clearTimeout(timer); return navigator.share({ title: `My Fof Music Replay ${r.year}`, text: `${hrs(r.hours)} hours of music in ${r.year}. Top song: ${top?.title || ''} by ${top?.artist || ''}. Top artist: ${ta?.name || ''}.` }).catch(() => {}); }
+    if (b?.dataset.rs === 'share') { clearTimeout(timer); return navigator.share({ title: `My FOF Music Replay ${r.year}`, text: `${hrs(r.hours)} hours of music in ${r.year}. Top song: ${top?.title || ''} by ${top?.artist || ''}. Top artist: ${ta?.name || ''}.` }).catch(() => {}); }
     show(e.clientX < innerWidth / 3 ? i - 1 : i + 1);
   });
   show(0);
@@ -6722,7 +6867,7 @@ async function getSheet(key, { all = false } = {}) {
   ];
   sheet(`<div class="get-sheet"><div class="get-head"><img src="${esc(w.art)}" alt=""><div><b>${esc(w.title)}</b><span>${esc(w.artist)}</span></div></div>
     <div class="settings-group">${links.map(([k, l, sub, c, g]) => `<button class="set-row get-link" data-action="get-go" data-k="${k}" data-q="${esc(q)}"><span class="get-ic" style="background:${c}">${g}</span><span class="lbl"><b>${l}</b><span id="get-${k}">${sub}</span></span>${icon('back', 'chev')}</button>`).join('')}</div>
-    <p class="muted get-note">Songs you buy go into your Downloads or the Music app, and Fof Music adds them on its own.</p>
+    <p class="muted get-note">Songs you buy go into your Downloads or the Music app, and FOF Music adds them on its own.</p>
     ${all && open.length > 1 ? `<div class="actions"><span class="muted">${idx + 1} of ${open.length}</span><button class="btn primary" data-action="get-next" data-key="${esc(w.key)}">Next song</button></div>` : ''}</div>`);
   // price and direct store page from Apple's catalog
   try {
@@ -6757,7 +6902,7 @@ function releaseCard(a) { return `<a class="dc-card" href="#/dz-album/${a.id}"><
 /* ---------- ways in ---------- */
 function waysCard() {
   return `<section class="section"><div class="section-head"><h2>Ways to add songs</h2></div><div class="settings-group ways">
-    <button class="set-row" data-action="connect-mac"><span class="get-ic" style="background:#34c759">${icon('check')}</span><div class="lbl"><b>Mac Downloads</b><span>Songs you download on your Mac reach every device, even with Fof Music closed. Tap once to connect your Mac.</span></div>${icon('back', 'chev')}</button>
+    <button class="set-row" data-action="connect-mac"><span class="get-ic" style="background:#34c759">${icon('check')}</span><div class="lbl"><b>Mac Downloads</b><span>Songs you download on your Mac reach every device, even with FOF Music closed. Tap once to connect your Mac.</span></div>${icon('back', 'chev')}</button>
     <div class="set-row"><span class="get-ic" style="background:#0a84ff">☁</span><div class="lbl"><b>From your iPhone</b><span>Save a song to Files › iCloud Drive › Fof Music Inbox. It shows up about a minute later.</span></div></div>
     <div class="set-row"><span class="get-ic" style="background:#fa2d48">♪</span><div class="lbl"><b>iTunes Store purchases</b><span>Songs you buy are added from the Music app on your Mac.</span></div></div>
     <button class="set-row" data-action="shazam-help"><span class="get-ic" style="background:#0088ff">S</span><div class="lbl"><b>Shazam to Want list</b><span>Hear a song you like, run the Shortcut, and it’s saved here.</span></div>${icon('back', 'chev')}</button>
@@ -6769,7 +6914,7 @@ async function connectMac() {
   try {
     const k = await cloud.ingestKey(); if (!k) throw new Error('no key');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([k], { type: 'application/octet-stream' }));
-    a.download = 'Fof Music Upload Key.fofkey'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    a.download = 'FOF Music Upload Key.fofkey'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     toast('Mac connected. New downloads now reach all your devices.');
   } catch (e) { console.warn(e); toast('Couldn’t connect. Check your internet and try again.'); }
 }
@@ -7057,7 +7202,7 @@ VIEWS.cleanup = () => {
     ${c.missing.length ? `<section class="cu-card"><div class="cu-head"><div class="cu-n">${c.missing.length}</div><div class="cu-t"><b>Missing files</b><em>In your library but not on this device or in your cloud. Add the files again to bring them back. Nothing was deleted.</em></div></div></section>` : ''}
     ${c.unknown.length ? `<a class="cu-card link" href="#/review"><div class="cu-head"><div class="cu-n">${c.unknown.length}</div><div class="cu-t"><b>Unknown artists</b><em>Songs without an artist name</em></div>${icon('back', 'chev')}</div></a>` : ''}
     <a class="cu-card link" href="#/duplicates"><div class="cu-head"><div class="cu-n${c.dups ? '' : ' ok'}">${c.dups || icon('check')}</div><div class="cu-t"><b>Possible duplicates</b><em>${c.dups ? 'You choose which copy to keep. Nothing is removed on its own.' : 'No duplicates found'}</em></div>${icon('back', 'chev')}</div></a>
-    <a class="cu-card link" href="#/review"><div class="cu-head"><div class="cu-n${c.eyes ? '' : ' ok'}">${c.eyes || icon('check')}</div><div class="cu-t"><b>Needs your eyes</b><em>${c.eyes ? 'Songs Fof Music couldn’t name for sure' : 'Nothing needs checking'}</em></div>${icon('back', 'chev')}</div></a>
+    <a class="cu-card link" href="#/review"><div class="cu-head"><div class="cu-n${c.eyes ? '' : ' ok'}">${c.eyes || icon('check')}</div><div class="cu-t"><b>Needs your eyes</b><em>${c.eyes ? 'Songs FOF Music couldn’t name for sure' : 'Nothing needs checking'}</em></div>${icon('back', 'chev')}</div></a>
     </div>
     ${log.length ? `<section class="section"><div class="section-head"><h2>Recent fixes</h2></div><div class="settings-group">${log.map((e, i) => `<div class="set-row"><div class="lbl"><b>${CU_LABEL[e.kind] || 'Fixed'} · ${count(e.n)}</b><span>${new Date(e.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · can be put back until ${new Date(e.at + 30 * DAY).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span></div><button class="btn small ghost" data-action="cu-undo" data-id="${i}">Undo</button></div>`).join('')}</div></section>` : ''}`;
 };
@@ -7384,7 +7529,7 @@ async function slStart() {
     const stopRainAt = mins ? Date.now() + mins * 60000 + (set.wind ? 6 * 60000 : 0) : wakeAt;
     if (SLP) {
       let record = set.record;
-      if (record) { const p = await SLP.micPermission(); if (!p.granted) { record = false; toast('Microphone is off for Fof Music, so tonight won’t be recorded. Turn it on in Settings › Fof Music.'); } }
+      if (record) { const p = await SLP.micPermission(); if (!p.granted) { record = false; toast('Microphone is off for FOF Music, so tonight won’t be recorded. Turn it on in Settings › FOF Music.'); } }
       SLP.haptic().catch(() => {});
       SL.status = await SLP.start({ url: slUrl(snd.file), sound: snd.id, title: snd.title, volume: set.vol, record, wakeAt, stopRainAt, fadeOutSeconds: mins ? 300 : 900,
         windDownUrl: set.wind ? slWindUrl() : undefined, rainUnder: set.wind && set.under });

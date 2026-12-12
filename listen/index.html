@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Listen Together · FOF Music</title><link rel="icon" href="../icons/icon.svg">
+<style>
+body{margin:0;display:grid;place-items:center;min-height:100svh;background:radial-gradient(ellipse at top,#481525,transparent 68%),#0b090c;color:#fff;font:17px system-ui;text-align:center}main{width:min(88vw,390px)}img{border-radius:22%}p{color:#d8c8ce;line-height:1.5;overflow-wrap:anywhere}a{display:block;border-radius:28px;padding:15px;background:#ec375c;color:white;text-decoration:none;font-weight:600}a[hidden]{display:none}strong{display:block;font-size:22px;margin:24px 0;overflow-wrap:anywhere}
+</style>
+<main><img width="70" src="../icons/icon.svg" alt=""><p>FOF Music</p><h1>Listen Together</h1><p id="tip">This invite is incomplete. Ask the host for a new link.</p><strong></strong><a hidden>Open FOF Music on Mac</a></main>
+<script>
+function show(){
+ const a=document.querySelector('a'),tip=document.querySelector('#tip'),code=document.querySelector('strong');
+ a.hidden=true;a.removeAttribute('href');code.textContent='';tip.textContent='This invite is incomplete. Ask the host for a new link.';
+ let s;try{s=decodeURIComponent(location.hash.slice(1))}catch{return}
+ if(!/^[a-z0-9_-]{2,64}(?:@[a-z0-9.-]+(?::[0-9]{1,5})?(?:\/[a-z0-9._~-]*)*)?$/i.test(s)||s.length>300)return;
+ code.textContent=s;tip.textContent='Review the room in the Mac app before joining. Only join hosts you trust.';
+ a.href='fofmusic://listen/'+encodeURIComponent(s);a.hidden=false;
+}
+show();window.addEventListener('hashchange',show);
+</script></html>

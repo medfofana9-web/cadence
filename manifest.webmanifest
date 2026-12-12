@@ -1,6 +1,6 @@
 {
-  "name": "Fof Music",
-  "short_name": "Fof Music",
+  "name": "FOF Music",
+  "short_name": "FOF Music",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

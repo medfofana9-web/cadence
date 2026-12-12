@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {pairKey,newCode} from '../lib/connect.js';
+const code=newCode(), a=await pairKey(code),b=await pairKey(code.toLowerCase()),c=await pairKey(newCode());
+assert.equal(a.name,b.name);
+assert.notEqual(a.name,c.name);
+const packet=await a.seal({op:'next'});
+await assert.rejects(()=>c.open(packet));
+assert.deepEqual(await b.open(packet),{op:'next'});
+assert.equal(await b.open(packet),undefined);
+await assert.rejects(()=>pairKey('bad'));
+const old=Date.now;
+Date.now=()=>old()-60000;
+const stale=await a.seal({op:'pause'});
+Date.now=old;
+assert.equal(await b.open(stale),undefined);
+console.log('Pairing, integrity, expiry and replay checks passed');
