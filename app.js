@@ -8,7 +8,7 @@ import { findSong, fetchFirstImage, artistPhoto, artistTop, dz } from './lib/ide
 import {connect as pairDesktop} from './lib/connect.js';
 import * as cloud from './lib/cloud.js';
 import { Engine, IS_IOS } from './lib/engine.js';
-import { NativeAudio } from './lib/native.js';
+import { NativeAudio, toB64 } from './lib/native.js';
 import * as pods from './lib/podcasts.js';
 import * as quran from './lib/quran.js';
 import * as hadith from './lib/hadith.js';
@@ -472,7 +472,10 @@ async function boot() {
   setInterval(() => { if (S.folder && S.folderState !== 'needs-permission' && !IMP.running) scanFolder(); }, 30 * 1000);
   // songs that couldn't upload earlier (bad Wi-Fi, signed out) go up on their own
   setInterval(() => autoUpload(), 5 * 60 * 1000);
-  void checkOffPaths().then(()=>{refreshOffline();requestOffline()});
+  void checkOffPaths().then(()=>{
+    refreshOffline();requestOffline();
+    if(NATIVE)for(const t of readySongs())if(t.local&&!S.offPaths[t.id]&&(offSet().top<0||t.liked&&offSet().liked))keepPhoneFile(t);
+  });
   setInterval(()=>{if(!document.hidden&&navigator.onLine)void downloadMusic()},300000);
   window.addEventListener('online',()=>{requestOffline();void downloadMusic(true)});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){requestOffline();void downloadMusic()}});
@@ -2022,6 +2025,15 @@ async function downloadMusic(manual=false){
   }
   const next=parseMusicLibrary(JSON.parse(await data.text()));
   if(!active())return;
+  const hearts=new Set(await kv.get('musicLikes:'+owner,[]));
+  if(!active())return;
+  for(const t of next.all){
+    t.youtubeLiked=!!t.liked;
+    if(hearts.has(t.id)){
+      t.phoneLiked=true;
+      if(!t.liked){t.liked=true;next.liked.unshift(t)}
+    }
+  }
   musicSnapshot=next;
   requestOffline();
   for(const t of next.all)S.ext.set(t.id,t);
@@ -2104,12 +2116,55 @@ function refreshOffline(){
   await NATIVE.offlineIndex({items}).catch(()=>{});
  },250);
 }
+// Keep phone imports available to the bundled player, even if the live site can't open.
+let importCopies=Promise.resolve();
+function keepPhoneFile(t,blob){
+ if(!NATIVE||!isSong(t)||!t.local||S.offPaths?.[t.id]||S.settings.autoOffline===false)return;
+ importCopies=importCopies.then(async()=>{
+  if(!S.tracks.has(t.id)||!S.offPaths||S.offPaths[t.id]||S.settings.autoOffline===false)return;
+  const file=blob||await db.get('audio',t.id);
+  if(!file?.size)return;
+  const cap=offSet().limitGB;
+  if(cap&&Object.values(S.offPaths).reduce((n,v)=>n+(v.size||0),0)+file.size>cap)return;
+  const name='song-'+t.id+'.'+songExt(t),CH=1024*1024;
+  for(let i=0;i<file.size;i+=CH){
+   const data=await toB64(file.slice(i,i+CH));
+   await NATIVE.writeFile({name,data,append:i>0});
+  }
+  const saved=await NATIVE.hasFile({name,size:file.size});
+  if(!saved.path||!S.tracks.has(t.id)||S.settings.autoOffline===false){
+   await NATIVE.removeFile({name});return;
+  }
+  S.offPaths[t.id]={path:saved.path,name,size:file.size};
+  await kv.set('offPaths',S.offPaths);refreshOffline();
+ }).catch(()=>toast('This file is in your library. Check available space for offline startup.'));
+ return importCopies;
+}
+function attachAudio(t){
+ const owner=S.user?.id;
+ sheet(`<h2>${esc(t.title)}</h2><p class="ym-date">${esc(t.artist)}</p>
+ <p>Saved to Likes on this phone. YouTube Music supplies a stream. Choose your own copy of this song to play offline.</p>
+ <div class="row-actions"><button class="btn primary" id="attach-audio">Choose audio from Files</button><button class="btn" data-close>Later</button></div>`,el=>{
+  el.querySelector('#attach-audio').onclick=()=>{
+   const i=document.createElement('input');i.type='file';i.accept=$('#file-input').accept;
+   i.onchange=async()=>{
+    const f=i.files[0];if(!f||owner!==S.user?.id)return;
+    closeSheet();
+    const duration=await meta.audioDuration(f);
+    if(!duration||t.duration&&Math.abs(duration-t.duration)>3)return toast('Check the file. Its length doesn’t match this song.');
+    if(owner===S.user?.id)await importFiles([f],{recording:t});
+   };
+   i.click();
+  };
+ });
+}
 function offlineLink(){
  return `<a class="ym-link" href="#/downloads">${icon('saved')}<span>Offline playlist<small>${count(visible().filter(t=>isSong(t)&&isOff(t)).length)} on this device</small></span>›</a>`;
 }
 VIEWS.downloads=()=>{
  const ts=readySongs(),k=listKey(ts.map(t=>t.id),'Offline playlist');
  return `<div class="mac-library"><div class="ml-head"><h1>Offline playlist</h1><a href="#/offline" aria-label="Download settings">${icon('settings')}</a></div>
+ <button class="ym-link" data-action="pick-files">${icon('upload')}<span>Add music from Files</span></button>
  <div class="ml-play"><div><b>${count(ts.length)} ready</b><small>${downloading?'Saving music…':S.settings.autoOffline===false?'Automatic saves paused':offSet().wifiOnly?'Auto-save on Wi-Fi':'Automatic saves on'}</small></div>
  ${ts.length?`<button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play">${icon('play')}</button>`:''}</div>
  ${ts.length?trackRows(ts,{key:k,context:'Offline playlist',header:false,clean:true,cols:[]}):'<p class="ym-help">Add audio files to your personal library and keep FOF Music open on Wi-Fi to save them here.</p>'}</div>`;
@@ -2454,13 +2509,13 @@ async function filesFromDrop(dt) {
 }
 // a step that talks to the internet can hang forever (often after the Mac wakes from sleep); give up on it after a while
 const within = (p, ms, fallback) => Promise.race([Promise.resolve(p).catch(() => fallback), new Promise(r => setTimeout(() => r(fallback), ms))]);
-async function importFiles(files, { retry = false, background = false } = {}) {
+async function importFiles(files, { retry = false, background = false, recording=null } = {}) {
   const audio = files.filter(f => meta.AUDIO_EXT.test(f.name) || f.type.startsWith('audio/'));
   if (!audio.length) { toast(files.length ? 'No songs found there. FOF Music reads MP3, M4A, AAC, FLAC and WAV.' : 'Nothing selected'); return; }
   if (IMP.running) { toast('Still importing. Wait for it to finish first.'); return; }
   if (S.route !== 'import' && !background) go('import');
   if (!retry) Object.assign(IMP, { jobs: [], found: 0, added: 0, skipped: 0, failed: 0, maybeDup: 0 });
-  const jobs = audio.map(f => ({ key: uid(), file: f, name: f.name.replace(/\.[^.]+$/, ''), status: 'Waiting', state: 'wait' }));
+  const jobs = audio.map(f => ({ recording, key: uid(), file: f, name: f.name.replace(/\.[^.]+$/, ''), status: 'Waiting', state: 'wait' }));
   if (retry) { IMP.failed -= jobs.length; IMP.jobs = IMP.jobs.filter(j => j.state !== 'error'); } else IMP.found = jobs.length;
   IMP.jobs.unshift(...jobs); IMP.cancel = false; IMP.running = true;
   if (S.route === 'import') render(); else if (background) toast(`Adding ${count(jobs.length)} from your folder…`);
@@ -2533,7 +2588,14 @@ async function importOne(j) {
   if (f.size < 20000) throw new Error('empty');
   const [hash, legacyId] = await Promise.all([meta.fingerprint(f), meta.trackId(f)]);
   const exact = T(hash) || T(legacyId) || [...S.tracks.values()].find(t => t.hash === hash);
-  if (exact) return skipImport(j, exact);
+  if (exact){
+    if(j.recording&&isSong(exact)){
+      if(!exact.liked)await like(exact.id);
+      if(exact.local)keepPhoneFile(exact,f);
+      else requestOffline(exact.id);
+    }
+    return skipImport(j, exact);
+  }
   const tags = await meta.readTags(f);
   const names = applyFixes(meta.cleanNames(tags, f.name, knownArtists(), S.channels), { file: f.name, title: tags.title, hash });
   const reliable = meta.isReliable(tags) || !!names.fixed;
@@ -2554,7 +2616,10 @@ async function importOne(j) {
   t.duration = await meta.audioDuration(f);
   if (!t.duration && !/\.(mp3|m4a|aac|wav|flac|ogg|opus|webm)$/i.test(f.name)) throw new Error('unplayable');
   let artBlob = tags.picture?.size > 2000 ? tags.picture : null;
-  if (S.settings.autoFix && t.category === 'Music' && (!reliable || !artBlob)) {
+  if(j.recording){
+    const {title,artist,album,explicit}=j.recording;
+    Object.assign(t,{title,artist,album,explicit,liked:true,likedAt:Date.now(),edited:true});
+  }else if (S.settings.autoFix && t.category === 'Music' && (!reliable || !artBlob)) {
     j.status = 'Identifying'; updateImportRow(j);
     const found = await within(findSong({ title: t.title, artist: t.artist }, { blob: f, duration: t.duration }), 30000, null);
     if (found) {
@@ -2565,8 +2630,13 @@ async function importOne(j) {
   }
   if (!artBlob) { artBlob = await meta.makeCover(t.title, t.artist, t.category); t.designedCover = true; t.coverFor = coverKey(t); markDrawn(t); }
   t.category = meta.categorize(t);
+  if(j.recording)t.category='Music';
   const existing = await saveImportedTrack(t, legacyId, f, artBlob);
-  if (existing) return skipImport(j, existing);
+  if (existing){
+    if(j.recording&&!existing.liked)await like(existing.id);
+    return skipImport(j, existing);
+  }
+  keepPhoneFile(t,f);
   j.trackId = t.id;
   if (t.narrator) await replaceOlderReading(t);
   Object.assign(j, { title: t.title, artist: t.artist, art: artOf(t) });
@@ -4018,7 +4088,7 @@ function trackMenu(e, id, { player = false } = {}) {
     const track=T(id),file=matchedFile(track);
     return menu(e,[['Play next',()=>insertNext([id])],['Add to queue',()=>addQueue([id])],
       ['Open in YouTube Music',()=>openMusic(track)],
-      file?[isOff(file)?'Saved offline':'Download settings',()=>go(isOff(file)?'downloads':'offline')]:['Streaming only · Import audio',()=>go('import')]]);
+      file?[isOff(file)?'Saved offline':'Download settings',()=>go(isOff(file)?'downloads':'offline')]:['Choose audio from Files',()=>track.phoneLiked?attachAudio(track):like(id)]]);
   }
   const t = T(id); if (!t) return;
   menu(e, [
@@ -4097,13 +4167,28 @@ async function like(id) {
   const t = T(id); if (!t) return;
   if(t.kind==='ytmusic'){
     const file=matchedFile(t);
-    if(!file)return toast('Streaming only. Import the audio for offline playback.', ['Open YouTube Music',()=>openMusic(t)]);
+    if(!musicSnapshot||!S.user)return;
+    if(t.phoneLiked&&!t.youtubeLiked){
+      t.phoneLiked=false;t.liked=false;
+      musicSnapshot.liked=musicSnapshot.liked.filter(x=>x.id!==id);
+      await kv.set('musicLikes:'+S.user.id,musicSnapshot.all.filter(x=>x.phoneLiked).map(x=>x.id));
+      if(current()===t)paintNow(t);
+      render();return toast('Removed from phone Likes. Saved files are unchanged.');
+    }
+    if(!t.phoneLiked){
+      t.phoneLiked=true;t.liked=true;
+      if(!musicSnapshot.liked.includes(t))musicSnapshot.liked.unshift(t);
+      await kv.set('musicLikes:'+S.user.id,musicSnapshot.all.filter(x=>x.phoneLiked).map(x=>x.id));
+      if(current()===t)paintNow(t);
+      render();
+    }
+    if(!file)return attachAudio(t);
     if(!file.liked)await like(file.id);else requestOffline(file.id);
     t.liked=true;render();return;
   }
   t.liked = !t.liked; t.likedAt = t.liked ? Date.now() : 0;
   await saveTrack(t);
-  if(t.liked)requestOffline(id);
+  if(t.liked){requestOffline(id);keepPhoneFile(t)}
   refreshOffline();
   $$(`.like-btn[data-id="${id}"]`).forEach(b => b.classList.toggle('on', t.liked));
   if (current()?.id === id) ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', t.liked));

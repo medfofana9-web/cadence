@@ -2479,3 +2479,13 @@ html,body,#backdrop{background:#000}
 .ym-link{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:8px 0;background:#ffffff09;border:1px solid #ffffff12;border-radius:13px;font-size:15px;font-weight:600}
 .ym-link span{flex:1;min-width:0}.ym-link img{width:44px;height:44px;border-radius:7px;object-fit:cover}.ym-link svg{width:22px;height:22px;fill:currentColor;color:var(--accent)}
 .ym-link small,.ym-date{display:block;color:var(--muted);font-size:12px;font-weight:400;line-height:1.5;margin-top:3px}.ym-help{padding:18px 0;line-height:1.5}.ym-help p{margin:12px 0}.ym-date{margin:10px 0}
+@media(max-width:820px){
+ .mac-library .track.clean{grid-template-columns:40px minmax(0,1fr) 36px 34px 32px!important;gap:6px}
+ .mac-library .track.clean .like-btn{display:grid;place-items:center;width:36px;height:44px;opacity:1;color:#aaa7b3}
+ .mac-library .track.clean .like-btn.on{color:#ff275f}
+ .mac-library .track.clean .like-btn:not(.on) svg{fill:none;stroke:currentColor;stroke-width:1.5px}
+}
+@media(max-width:375px){
+ .mac-library .track.clean{grid-template-columns:38px minmax(0,1fr) 38px 32px!important}
+ .mac-library .track.clean .td{display:none}
+}
