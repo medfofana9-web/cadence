@@ -1,3 +1,4 @@
+import { appleLink, videoLink, musicHandoff } from './lib/catalog.js';
 import * as prayers from './lib/prayers.js';
 import { db, kv, persist, storageInfo, isQuotaError } from './lib/store.js';
 import * as meta from './lib/meta.js';
@@ -833,7 +834,7 @@ function render() {
 }
 function afterRender() {
   if (S.route === 'search') { const i = $('#search-input'); if (i && document.activeElement !== i && !('ontouchstart' in window)) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
-  if (S.route === 'search') refreshDiscover();
+  if (S.route === 'search') { refreshDiscover(); refreshShows(); }
   if (S.route === 'import' && $('#drop')) bindImport();
   if (S.route === 'new') bindDiscover();
   if (S.route === 'podcasts') bindPodSearch();
@@ -1388,14 +1389,43 @@ function discoverRows(results) {
     return true;
   });
   if (!rows.length) return '<p class="muted">No new songs found in the catalog.</p>';
-  return rows.slice(0, 15).map(t => {
+  return '<div class="catalog-grid">' + rows.slice(0, 16).map(t => {
+    const link = appleLink(t.trackViewUrl);
+    const art = t.artworkUrl100 || '';
+    const item = { title: t.trackName, artist: t.artistName, album: t.collectionName || '', art };
     const query = encodeURIComponent(t.artistName + ' ' + t.trackName + ' official audio');
-    const detail = [t.artistName, t.collectionName, t.trackTimeMillis ? fmt(t.trackTimeMillis / 1000) : ''].filter(Boolean);
-    return `<div class="toolbar" style="gap:12px;margin-bottom:12px">
-      <div style="min-width:0"><div class="ellipsis">${esc(t.trackName)}</div><div class="muted ellipsis">${esc(detail.join(' · '))}</div></div>
-      <a class="btn small" href="https://www.youtube.com/results?search_query=${query}" target="_blank" rel="noopener noreferrer">Find official audio</a>
-    </div>`;
-  }).join('');
+    const detail = [item.artist, item.album].filter(Boolean).join(' · ');
+    return `<article class="catalog-hit">
+      <img loading="lazy" src="${esc(art)}" alt="">
+      <div class="catalog-info"><b class="ellipsis">${esc(item.title)}</b><span class="muted ellipsis">${esc(detail)}</span>
+      <div class="catalog-links">${link ? `<button data-action="apple-listen" data-link="${esc(link)}">Apple Music preview</button>` : ''}
+      <a href="https://www.youtube.com/results?search_query=${query}" target="_blank" rel="noopener noreferrer">Find on YouTube ↗</a></div></div>
+      ${wantBtn(item)}</article>`;
+  }).join('') + '</div>';
+}
+
+function openOnlinePlayer(source, label, url, alternate) {
+  dzStop(false);
+  if (!engine.el.paused) engine.el.pause();
+  sheet(`<div class="online-head"><h2>${esc(label)}</h2><button data-close class="icon-btn" aria-label="Close player">${icon('x')}</button></div>
+    <iframe class="online-frame ${source}" title="${esc(label)}" src="${esc(url)}" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+    <a class="see-all" href="${esc(alternate)}" target="_blank" rel="noopener noreferrer">Open in ${source === 'apple' ? 'Apple Music' : 'YouTube'} ↗</a>`, el => {
+      el.classList.add('online-player');
+      el.querySelector('[data-close]').focus();
+    });
+}
+
+function refreshShows() {
+  const box = $('#catalog-shows'), query = S.param.trim();
+  if (!box || query.length < 2) return;
+  box.textContent = 'Looking for shows…';
+  setTimeout(async () => {
+    if (!box.isConnected) return;
+    const shows = await pods.search(query, S.searchView === 'shows' ? 24 : 5);
+    if (!box.isConnected) return;
+    box.innerHTML = shows.length ? `<div class="pod-shows">${shows.map(showTile).join('')}</div>`
+      : '<p class="muted">No shows available. <button class="chip" data-action="shows-retry">Try again</button></p>';
+  }, 450);
 }
 function refreshDiscover() {
   clearTimeout(discoverTimer);
@@ -1448,7 +1478,7 @@ document.addEventListener('click', e => {
 }, true);
 VIEWS.search = () => {
   const q = S.param;
-  const input = `<div class="search-box"><svg><use href="#i-search"/></svg><input id="search-input" class="input" aria-label="Search music" placeholder="Songs, artists, albums" value="${esc(q)}" autocomplete="off" spellcheck="false" enterkeyhint="search">${q ? '<button class="icon-btn small clear-q" data-action="clear-q" aria-label="Clear"><svg><use href="#i-x"/></svg></button>' : ''}</div>`;
+  const input = `<div class="search-box"><svg><use href="#i-search"/></svg><input id="search-input" class="input" aria-label="Search music" placeholder="Music, podcasts or a link" value="${esc(q)}" autocomplete="off" spellcheck="false" enterkeyhint="search">${q ? '<button class="icon-btn small clear-q" data-action="clear-q" aria-label="Clear"><svg><use href="#i-x"/></svg></button>' : ''}</div>`;
   if (!q) {
     const gs = [...groups('mix')].sort((a, b) => b[1].length - a[1].length);
     return `<div class="page-head"><h1>Search</h1></div>${input}
@@ -1456,11 +1486,23 @@ VIEWS.search = () => {
       <section class="section"><div class="section-head"><h2>Jump to</h2></div><div class="chips sr-jump">${[['books', 'Audiobooks'], ['podcasts', 'Podcasts'], ['quran', 'Quran'], ['hadith', 'Hadith'], ['liked', 'Liked Songs'], ['library', 'Playlists']].map(([r, l]) => `<a class="chip" href="#/${r}">${l}</a>`).join('')}</div></section>
       ${gs.length ? `<section class="section"><div class="section-head"><h2>Your genres</h2></div><div class="genre-grid">${gs.map(([k, ts]) => { const c = colorsOf(ts); return `<div class="genre" data-href="mix/${esc(k)}" style="${ambient(c)}"><span>${esc(k)}</span><small>${count(mixTracks(k).length)}</small><img loading="lazy" src="${artOf(ts.find(t => S.thumbs.has(t.id)) || ts[0])}" alt=""></div>`; }).join('')}</div></section>` : ''}`;
   }
+  if (/^https?:\/\//i.test(q.trim())) {
+    const video = videoLink(q), link = musicHandoff(q);
+    const handoff = link && window.fofDesktop?.openLiMusic;
+    const primary = video ? `<button class="btn primary sr-item" data-action="video-listen">Open YouTube player${video.seconds ? ' at ' + fmt(video.seconds) : ''}</button>`
+      : link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open in Spotify ↗</a>`
+      : '<p class="muted">Paste a YouTube video or Spotify link, or search by name.</p>';
+    return `<div class="page-head"><h1>Search</h1></div>${input}<section class="section"><div class="chips">${primary}
+      ${handoff ? '<button class="btn" data-action="limusic">Open in LiMusic ↗</button>' : ''}</div></section>`;
+  }
   const filter = S.searchView || 'all';
-  const tabs = `<div class="chips" aria-label="Search filters">${[['all', 'All'], ['library', 'In Library'], ['discover', 'Discover']].map(([key, label]) => `<button class="chip ${key === filter ? 'on' : ''}" aria-pressed="${key === filter}" data-action="search-view" data-view="${key}">${label}</button>`).join('')}</div>`;
+  const tabs = `<div class="chips" aria-label="Search filters">${[['all', 'All'], ['library', 'In Library'], ['discover', 'Songs online'], ['shows', 'Podcasts']].map(([key, label]) => `<button class="chip ${key === filter ? 'on' : ''}" aria-pressed="${key === filter}" data-action="search-view" data-view="${key}">${label}</button>`).join('')}</div>`;
   const page = `<div class="page-head"><h1>Search</h1></div>${input}${tabs}`;
-  const discover = filter === 'library' ? '' : `<section class="section"><div class="section-head"><div><h2>Discover</h2><div class="section-sub">iTunes catalog</div></div></div><div id="discover-results" class="muted" aria-live="polite">${q.trim().length < 2 ? 'Enter at least two characters to search the catalog.' : ''}</div></section>`;
-  if (filter === 'discover') return page + discover;
+  const hint = q.trim().length < 2 ? 'Enter at least two characters.' : '';
+  const online = (name, id) => `<section class="section"><div class="section-head"><h2>${name}</h2></div><div id="${id}" aria-live="polite">${hint}</div></section>`;
+  const discover = (filter === 'all' || filter === 'discover' ? online('Songs online', 'discover-results') : '') +
+    (filter === 'all' || filter === 'shows' ? online('Podcasts', 'catalog-shows') : '');
+  if (filter === 'discover' || filter === 'shows') return page + discover;
   const res = S.index.search(q, 300).filter(r => r.kind !== 'song' || !(S.settings.hideExplicit && T(r.key)?.explicit));
   const songs = res.filter(r => r.kind === 'song').map(r => T(r.key)).filter(Boolean).filter(t => !(S.settings.hideExplicit && t.explicit));
   const artists = res.filter(r => r.kind === 'artist').slice(0, 12);
@@ -4146,6 +4188,26 @@ document.addEventListener('click', async e => {
       case 'back': return history.length > 1 ? history.back() : go('home');
       case 'clear-searches': S.searches = []; S.recentHits = []; kv.set('searches', []); kv.set('recentHits', []); return render();
       case 'search-view': S.searchView = a.dataset.view; render(); $('[data-action="search-view"][aria-pressed="true"]')?.focus(); return;
+      case 'shows-retry': refreshShows(); return;
+      case 'apple-listen': {
+        const link = appleLink(a.dataset.link);
+        if (link) openOnlinePlayer('apple', 'Apple Music preview', link.replace('https://music.', 'https://embed.music.'), link);
+        return;
+      }
+      case 'limusic': {
+        const link = musicHandoff(S.param);
+        if (!link || !window.fofDesktop?.openLiMusic) return;
+        const opened = await window.fofDesktop.openLiMusic(link).catch(() => false);
+        if (!opened) return toast('Could not open LiMusic. Check that it is installed on this Mac.');
+        dzStop(false);
+        if (!engine.el.paused) engine.el.pause();
+        return;
+      }
+      case 'video-listen': {
+        const video = videoLink(S.param);
+        if (video) openOnlinePlayer('youtube', 'YouTube', `https://www.youtube.com/embed/${video.id}?playsinline=1&start=${video.seconds}`, `https://www.youtube.com/watch?v=${video.id}&t=${video.seconds}s`);
+        return;
+      }
       case 'discover-retry': refreshDiscover(); return;
       case 'clear-q': go('search'); return;
       case 'apply-update': return applyUpdate({ manual: true });
@@ -4241,11 +4303,11 @@ document.addEventListener('input', e => {
   }
   if (id === 'search-input') {
     clearTimeout(searchT);
-    const q = e.target.value;
+    const q = musicHandoff(e.target.value) || e.target.value;
     searchT = setTimeout(() => {
       if (S.route !== 'search' || !e.target.isConnected) return;
       history.replaceState(null, '', '#/search' + (q ? '/' + encodeURIComponent(q) : ''));
-      S.param = q; const pos = e.target.selectionStart; render();
+      S.param = q; const pos = Math.min(e.target.selectionStart, q.length); render();
       const i = $('#search-input'); if (i) { i.focus(); i.setSelectionRange(pos, pos); }
     }, 90);
   } else if (id === 'song-filter' || id === 'pl-filter') {
@@ -4278,6 +4340,16 @@ let navIdx = -1;
 document.addEventListener('keydown', e => {
   const tgt = e.target;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && $('#song-filter')) { e.preventDefault(); const f = $('#song-filter'); f.focus(); f.select(); return; }
+  if ($('.online-player')) {
+    if (e.key === 'Escape') closeSheet();
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !$('#sheet-root').children.length) {
+    e.preventDefault();
+    if ($('#search-input')) { $('#search-input').focus(); $('#search-input').select(); }
+    else go('search');
+    return;
+  }
   if (tgt.id === 'search-input') {
     const items = $$('#view .sr-item, #view .tracks .track, #view .card');
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -4285,7 +4357,14 @@ document.addEventListener('keydown', e => {
       items.forEach((x, i) => x.classList.toggle('kb', i === navIdx)); items[navIdx]?.scrollIntoView({ block: 'nearest' }); return;
     }
     if (e.key === 'Enter') {
-      const q = tgt.value.trim(); if (q) { S.searches = [q, ...S.searches.filter(s => s !== q)].slice(0, 8); kv.set('searches', S.searches); }
+      if (tgt.value !== S.param) {
+        clearTimeout(searchT);
+        S.param = musicHandoff(tgt.value) || tgt.value;
+        history.replaceState(null, '', '#/search/' + encodeURIComponent(S.param));
+        render();
+        return;
+      }
+      const q = tgt.value.trim(); if (q && !/^https?:/i.test(q)) { S.searches = [q, ...S.searches.filter(s => s !== q)].slice(0, 8); kv.set('searches', S.searches); }
       const it = items[Math.max(navIdx, 0)]; if (it) { it.click(); } navIdx = -1; return;
     }
     navIdx = -1; return;

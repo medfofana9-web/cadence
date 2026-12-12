@@ -2248,3 +2248,23 @@ html,body,#backdrop{background:#000}
 .pr-coords input{width:100%;max-width:100%;margin-top:6px}
 #prayer-form summary,#pr-indy{cursor:pointer;padding:14px 0}
 #prayer-form .btn{width:100%;min-height:46px}
+
+/* Search across the library, Apple Music and podcasts. */
+.catalog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:8px 20px}
+.catalog-hit,.online-head{display:flex;align-items:center;gap:12px}
+.catalog-hit{padding:10px 0;border-bottom:1px solid var(--line);min-width:0}
+.catalog-hit img{width:62px;height:62px;border-radius:10px;background:var(--surface)}
+.catalog-info{min-width:0;flex:1;font-size:14px}
+.catalog-info>.ellipsis{display:block}
+.catalog-info>.muted{font-size:13px;margin:3px 0}
+.catalog-links{display:flex;align-items:center;gap:0 14px;flex-wrap:wrap;font-size:12px}
+.catalog-links button,.catalog-links a{font:inherit;color:var(--accent);padding:5px 0}
+.catalog-links :hover{text-decoration:underline}
+.online-head{justify-content:space-between}
+.online-head h2{margin:0}
+.sheet.online-player{width:min(720px,100%)}
+.online-frame{display:block;width:100%;border:0;border-radius:12px;margin:16px 0}
+.online-frame.youtube{aspect-ratio:16/9;min-height:200px}
+.online-frame.apple{height:175px}
+@media(max-width:500px){.catalog-hit{gap:8px}.catalog-hit img{width:50px;height:50px}.catalog-links{gap:0 8px}}
+#view[data-screen=search] .search-box + .chips{margin-top:16px}

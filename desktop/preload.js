@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('fofDesktop', {
   version: '1',
+  openLiMusic: url => ipcRenderer.invoke('open-limusic', url),
   /** the Mac app found songs in your folders: [{ path, name, size, mtime }] */
   onFiles: fn => ipcRenderer.on('files', (_e, list) => fn(list)),
   /** reads one song's bytes so the page can import it */

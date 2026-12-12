@@ -188,3 +188,10 @@ app.whenReady().then(() => {
 app.on('activate', show);
 app.on('before-quit', () => { quitting = true; narrator.stop(); });
 app.on('window-all-closed', e => e.preventDefault());
+
+ipcMain.handle('open-limusic', (event, url) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+      !event.senderFrame || event.senderFrame !== win.webContents.mainFrame ||
+      !event.senderFrame.url.startsWith(SITE)) return false;
+  return require('./limusic.cjs').openLiMusic(url);
+});
