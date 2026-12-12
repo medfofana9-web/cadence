@@ -18,7 +18,7 @@
 <body class="is-paused">
 <div id="backdrop" aria-hidden="true"><div class="bd on"></div><div class="bd"></div><div class="bd-grain"></div></div>
 <div id="app">
-  <div class="mac-bar"><button data-action="mac-menu" aria-label="Open navigation"><svg><use href="#i-list"/></svg></button><a href="#/home">FOF Music</a><a href="#/connect" aria-label="FOF Connect"><svg><use href="#i-airplay2"/></svg></a></div>
+  <div class="mac-bar"><button data-action="mac-menu" aria-label="Open navigation"><svg><use href="#i-list"/></svg></button><button data-action="mac-back" aria-label="Back"><svg><use href="#i-back"/></svg></button><button data-action="mac-forward" aria-label="Forward"><svg style="transform:rotate(180deg)"><use href="#i-back"/></svg></button><a class="mac-name" href="#/home">FOF Music</a><a href="#/downloads" aria-label="Offline playlist"><svg><use href="#i-saved"/></svg></a><a href="#/connect" aria-label="FOF Connect"><svg><use href="#i-airplay2"/></svg></a></div>
   <dialog id="mac-menu" aria-label="FOF Music navigation"></dialog>
   <aside class="sidebar">
     <div class="brand"><img src="icons/icon.svg" alt=""><span>FOF Music</span></div>
@@ -74,7 +74,7 @@
       <button class="icon-btn" data-action="open-queue" aria-label="Up next"><svg><use href="#i-queue"/></svg></button>
       <div class="vol"><svg id="vol-icon"><use href="#i-vol"/></svg><input type="range" id="p-vol" min="0" max="100" value="100" aria-label="Volume"></div>
     </div>
-    <button class="play-btn mini-only" id="p-play-mini" data-action="toggle"><svg><use href="#i-play"/></svg></button>
+    <button class="mac-skip mac-prev" data-action="prev" aria-label="Previous song"><svg><use href="#i-prev"/></svg></button><button class="play-btn mini-only" id="p-play-mini" data-action="toggle"><svg><use href="#i-play"/></svg></button>
     <button class="mac-skip" data-action="next" aria-label="Next song"><svg><use href="#i-next"/></svg></button><button class="mac-skip" data-action="open-queue" aria-label="Open queue"><svg><use href="#i-queue"/></svg></button>
     <div class="mini-progress"><div id="p-mini-bar"></div></div>
   </footer>
@@ -93,8 +93,9 @@
     <button class="sound-tools" data-action="sound-tools" aria-label="Playback tools"><svg><use href="#i-chart"/></svg></button><div class="now-head-r"><button class="icon-btn" id="lyrics-expand" data-action="lyrics-full" aria-label="Full-screen lyrics"><svg><use href="#i-expand"/></svg></button><button class="icon-btn" data-action="track-menu-current" aria-label="More"><svg><use href="#i-more"/></svg></button></div>
   </header>
   <div class="now-body">
+    <aside id="player-nav" aria-label="Browse while playing"></aside>
     <div class="now-left">
-      <div class="now-art"><img id="now-art" alt=""></div>
+      <div class="now-art"><img id="now-art" alt=""><button class="art-switch" data-action="art-switch" aria-label="Toggle large artwork"></button></div>
       <button id="fh-line" data-action="tab-lyrics" hidden></button>
       <div class="now-meta">
         <div><h2 id="now-title" class="ellipsis"></h2><a id="now-artist" class="ellipsis" href="#/home"></a></div>

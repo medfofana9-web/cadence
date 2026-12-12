@@ -792,7 +792,11 @@ async function applyUpdate({ manual = false } = {}) {
    ===================================================================== */
 function go(r) { S.freshNav = true; location.hash = '#/' + r; }
 $('#main').addEventListener('scroll', () => { S.scroll[location.hash] = $('#main').scrollTop; mountSoon(); }, { passive: true });
+let navDepth=0;
 function route(ev) {
+  if(history.state?.fofDepth!=null)navDepth=history.state.fofDepth;
+  else history.replaceState({...history.state,fofDepth:ev?++navDepth:navDepth},'');
+  $('.mac-bar [data-action="mac-back"]').disabled=!navDepth;
   S.musicQuery='';
   $('#mac-menu')?.close();
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'home';
@@ -3191,6 +3195,11 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   if (autoplay && S.bedtime > Date.now()) { S.bedtime = 0; setSleep(20); }
   return true;
 }
+async function playSelection(ids,index,options){
+  const origin=location.hash;
+  const ok=await playList(ids,index,options);
+  if(ok&&phonePlayer()&&playCtx(current())==='music'&&origin===location.hash)openNow('queue');
+}
 async function playList(ids, start = 0, { shuffle = false, context = '', ctxRoute = '', mode = null, seed = null, ordered = false } = {}) {
   ids = ids.filter(id => T(id));
   if (!ids.length) return;
@@ -3204,6 +3213,7 @@ async function playList(ids, start = 0, { shuffle = false, context = '', ctxRout
   const generation = trackLoad;
   const ok = await pending;
   if (!ok && generation === trackLoad) { const k = P.queue.findIndex((id, i) => i > start && (T(id)?.local || (S.user && T(id)?.cloud))); if (k > 0) { P.idx = k; loadTrack(P.queue[k]); } }
+  return ok&&generation===trackLoad;
 }
 function recordCtx(route, title) {
   if (!title) return;
@@ -3729,7 +3739,7 @@ function placeYt() {
   h.classList.toggle('show', show);
   if (!show) return;
   const now = $('#now'), open = now.classList.contains('open'), art = $('.now-art');
-  const covered = open && now.classList.contains('panel-open') && innerWidth <= 820;
+  const covered = open && now.classList.contains('panel-open') && innerWidth <= 820 && playCtx(current())!=='music';
   let r = open && !covered ? art.getBoundingClientRect() : null;
   if (r && r.width < 40) r = null;
   if (!r) {
@@ -3822,7 +3832,7 @@ function lyricData(t){
 }
 function previewLine(c){
   const el=$('#fh-line');
-  if(!el||innerWidth>820||!$('#now').classList.contains('open'))return;
+  if(!el||!phonePlayer()||!$('#now').classList.contains('open'))return;
   const t=current();if(!t||playCtx(t)!=='music'){el.hidden=true;lineId=null;return;}
   if(lineId!==t.id){
     lineId=t.id;lineRows=null;el.hidden=true;
@@ -3839,11 +3849,34 @@ function previewLine(c){
   if(el.textContent!==text)el.textContent=text;
   el.hidden=false;
 }
+function phonePlayer(){
+  return innerWidth<=820 || (innerWidth<=960 && innerHeight<=500);
+}
+function fillPlayerNav(){
+ const nav=$('#player-nav');
+ if(!phonePlayer()||innerHeight>500||innerWidth<700)return;
+ nav.innerHTML=macLinks();
+ nav.querySelector('.mac-brand button').remove();
+ nav.onclick=e=>{
+   const destination=e.target.closest('a,button');
+   if(!destination)return;
+   e.preventDefault();
+   if(destination.tagName==='A')e.stopPropagation();
+   const hash=destination.hash;
+   if(!hash||hash===location.hash){closeNow();return;}
+   closeNow(true);P.nowState=false;
+   location.replace(hash);
+ };
+}
+window.addEventListener('resize',()=>{if($('#now').classList.contains('open'))fillPlayerNav()});
 function openNow(panel) {
+  fillPlayerNav();
   if (!current()) return;
+  if(!panel&&phonePlayer()&&playCtx(current())==='music')panel='queue';
   window.unzoomApp?.();
   const n = $('#now'), wasOpen = n.classList.contains('open'); if (!panel && !wasOpen) coverFlight(true); n.classList.add('open'); n.setAttribute('aria-hidden', 'false'); document.body.classList.add('now-is-open');
   if (panel) { P.panel = panel; n.classList.add('panel-open'); } else if (innerWidth <= 820) n.classList.remove('panel-open');
+  if(!wasOpen)$('#now-panel').scrollTop=0;
   if (!wasOpen) { history.pushState({ now: true }, ''); P.nowState = true; }
   previewLine(engine.el.currentTime); renderPanel(); kickYt();
 }
@@ -3863,7 +3896,7 @@ function closeNowPanel() {
   kickYt();
 }
 function setPanelTabs() {
-  const show = $('#now').classList.contains('panel-open') || innerWidth > 820;
+  const show = $('#now').classList.contains('panel-open') || !phonePlayer();
   const label = P.panel === 'lyrics' ? $('#ic-lyrics-label').textContent : P.panel === 'artist' ? 'Artist' : 'Queue';
   $('#now-sheet-title').textContent = label;
   $('#tab-lyrics').classList.toggle('on', show && P.panel === 'lyrics');
@@ -3876,7 +3909,7 @@ function setPanelTabs() {
 }
 async function renderPanel() {
   setPanelTabs();
-  if (innerWidth <= 820 && !$('#now').classList.contains('panel-open')) return;
+  if (phonePlayer() && !$('#now').classList.contains('panel-open')) return;
   const box = $('#now-panel');
   $('#lyrics-expand').hidden = P.panel !== 'lyrics';
   if (P.panel === 'queue') { $('#lyrics-return').hidden = true; return renderQueue(); }
@@ -3999,16 +4032,35 @@ function renderQueue() {
   const row = (id, i, drag) => { const x = T(id); if (!x) return ''; return `<div class="track q" data-qi="${i}" data-id="${id}">${drag ? '<div class="handle" aria-label="Drag to reorder"><svg><use href="#i-grip"/></svg></div>' : '<div></div>'}<div class="th"><img loading="lazy" src="${artOf(x)}" alt=""></div><div class="tmain"><div class="tt ellipsis">${esc(x.title)}</div><div class="ta ellipsis">${esc(x.artist)}</div></div><div class="td">${fmt(x.duration)}</div>${drag ? `<button class="icon-btn small" data-action="queue-remove" data-qi="${i}" aria-label="Remove"><svg><use href="#i-x"/></svg></button>` : '<div></div>'}</div>`; };
   const up = P.queue.slice(P.idx + 1).map((id, k) => [id, P.idx + 1 + k]);
   const mine = up.filter(([id]) => !P.autoAdded.has(id)), auto = up.filter(([id]) => P.autoAdded.has(id));
+  const batch=Math.max(80,Math.ceil(box.scrollTop/40)+80);
+  const remaining=up.reduce((n,[id])=>n+(Number(T(id)?.duration)||0),0);
+  const minutes=Math.round(remaining/60);
+  const time=minutes>=60?Math.floor(minutes/60)+' hr '+minutes%60+' min':minutes+' min';
   const hist = P.played.slice(0, -1).slice(-20).reverse();
   box.innerHTML = `<div class="queue-panel">
-    <div class="fh-from">Playing from <b>${esc(P.context||'Your songs')}</b> · ${up.length} up next</div>
+    <div class="queue-origin">
+    <div class="fh-from">Playing from <b>${esc(P.context||'Your songs')}</b> · ${up.length} up next${minutes?' · '+time:''}</div>
+    <div class="autoplay-row"><div><b>${P.mode === 'flow' ? 'Fof Flow' : P.mode === 'radio' ? 'Radio' : 'Autoplay'}</b><span>${P.mode ? 'Keeps adding songs from your library' : 'Similar songs from your library keep playing when this ends'}</span></div>${P.mode ? `<button class="link" data-action="end-mode">Stop</button>` : `<button class="switch ${S.settings.autoplay ? 'on' : ''}" data-action="toggle-setting" data-key="autoplay" aria-label="Autoplay"></button>`}</div>
+    </div>
     ${t ? `<h3>Now playing</h3>${row(t.id, P.idx, false).replace('class="track q"', 'class="track q playing"')}` : ''}
     <div class="q-head"><h3>Up next${P.context && P.mode !== 'flow' ? ' · ' + esc(P.context) : ''}</h3><div class="q-tools"><button class="q-mode ${P.shuffle ? 'on' : ''}" data-action="shuffle" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button><button class="q-mode ${P.repeat !== 'off' ? 'on' : ''}" data-action="repeat" aria-label="Repeat"><svg><use href="${P.repeat === 'one' ? '#i-repeat1' : '#i-repeat'}"/></svg></button>${mine.length ? '<button class="link" data-action="queue-clear">Clear</button>' : ''}<button class="link" data-action="queue-save">Save as playlist</button></div></div>
-    <div class="q-list" data-sortable="queue">${mine.map(([id, i]) => row(id, i, true)).join('') || '<p class="q-empty">Nothing queued. Use Play next or Add to queue on any song.</p>'}</div>
-    <div class="autoplay-row"><div><b>${P.mode === 'flow' ? 'Fof Flow' : P.mode === 'radio' ? 'Radio' : 'Autoplay'}</b><span>${P.mode ? 'Keeps adding songs from your library' : 'Similar songs from your library keep playing when this ends'}</span></div>${P.mode ? `<button class="link" data-action="end-mode">Stop</button>` : `<button class="switch ${S.settings.autoplay ? 'on' : ''}" data-action="toggle-setting" data-key="autoplay" aria-label="Autoplay"></button>`}</div>
+    <div class="q-list" data-sortable="queue">${mine.slice(0,batch).map(([id, i]) => row(id, i, true)).join('') || '<p class="q-empty">Nothing queued. Use Play next or Add to queue on any song.</p>'}</div>
+
     ${auto.length ? `<div class="q-list" data-sortable="queue">${auto.map(([id, i]) => row(id, i, true)).join('')}</div>` : ''}
     ${hist.length ? `<details class="q-hist"><summary>History</summary>${hist.map(id => { const x = T(id); return x ? `<div class="track q" data-id="${id}" data-hist="1"><div></div><div class="th"><img loading="lazy" src="${artOf(x)}" alt=""></div><div class="tmain"><div class="tt ellipsis">${esc(x.title)}</div><div class="ta ellipsis">${esc(x.artist)}</div></div><div class="td">${fmt(x.duration)}</div><div></div></div>` : ''; }).join('')}</details>` : ''}
   </div>`;
+  box.onscroll=null;
+  if(mine.length>batch){
+    const list=box.querySelector('.q-list');
+    let offset=batch;
+    box.onscroll=()=>{
+      if(!list.isConnected||P.panel!=='queue'){box.onscroll=null;return}
+      if(list.getBoundingClientRect().bottom>box.getBoundingClientRect().bottom+800)return;
+      list.insertAdjacentHTML('beforeend',mine.slice(offset,offset+batch).map(([id,i])=>row(id,i,true)).join(''));
+      offset+=batch;
+      if(offset>=mine.length)box.onscroll=null;
+    };
+  }
   $$('#now-panel [data-sortable]').forEach(el => makeSortable(el, 'queue'));
 }
 
@@ -4038,10 +4090,10 @@ function makeSortable(list, scope) {
 }
 function finishSort(scope, list) {
   if (scope === 'queue') {
-    const head = P.queue.slice(0, P.idx + 1);
-    const ids = $$('#now-panel .q-list .track').map(r => r.dataset.id);
-    const rest = P.queue.slice(P.idx + 1).filter(id => !ids.includes(id));
-    P.queue = [...head, ...ids, ...rest]; savePlayer(); renderQueue();
+    const positions=[...list.querySelectorAll('.track')].map(r=>Number(r.dataset.qi));
+    const moved=positions.map(i=>P.queue[i]);
+    positions.sort((a,b)=>a-b).forEach((i,j)=>{P.queue[i]=moved[j]});
+    P.preloadFor=null;savePlayer();renderQueue();
   } else if (scope.startsWith('pl:')) {
     const p = S.playlists.get(scope.slice(3)); if (!p) return;
     p.tracks = [...list.querySelectorAll('.track')].map(r => r.dataset.id);
@@ -4702,6 +4754,9 @@ document.addEventListener('click', async e => {
       case 'fm-retry':return fillPhoneCatalog();
       case 'ym-refresh': return downloadMusic(true);
       case 'mac-menu': return macMenu();
+      case 'mac-back': return history.state?.fofDepth ? history.back() : go('home');
+      case 'mac-forward': return history.forward();
+      case 'art-switch': return $('#now').classList.contains('panel-open')?closeNowPanel():openNow('queue');
       case 'open-now': return openNow();
       case 'close-now': return closeNow();
       case 'open-lyrics': return openNow('lyrics');
@@ -4709,7 +4764,7 @@ document.addEventListener('click', async e => {
       case 'close-now-panel': return closeNowPanel();
       case 'tab-lyrics': case 'tab-queue': case 'tab-artist': {
         const p = a.dataset.action.slice(4); const n = $('#now');
-        if (innerWidth <= 820 && n.classList.contains('panel-open') && P.panel === p) return closeNowPanel();
+        if (phonePlayer() && n.classList.contains('panel-open') && P.panel === p) return closeNowPanel();
         if (P.panel !== p) $('#now-panel').scrollTop = 0;
         P.panel = p;
         n.classList.add('panel-open');
@@ -4869,7 +4924,7 @@ document.addEventListener('click', async e => {
     e.preventDefault(); e.stopPropagation();
     const ids = S.lists[playBtn.dataset.playList] || [];
     const ctxRoute = playBtn.dataset.ctxRoute || collectionRoute();
-    return playList(ids, +(playBtn.dataset.i || 0), { shuffle: !!playBtn.dataset.shuffle, context: ids.context || contextName(), ctxRoute });
+    return playSelection(ids, +(playBtn.dataset.i || 0), { shuffle: !!playBtn.dataset.shuffle, context: ids.context || contextName(), ctxRoute });
   }
   const chip = e.target.closest('[data-search]');
   if (chip) return go('search/' + chip.dataset.search);
@@ -4877,11 +4932,14 @@ document.addEventListener('click', async e => {
   const qrow = e.target.closest('.track.q');
   if (qrow && !e.target.closest('button,.handle')) {
     if (qrow.dataset.hist) return insertNext([qrow.dataset.id]) || next();
-    if (qrow.dataset.qi) { saveCurrentListeningSpot(); P.idx = +qrow.dataset.qi; await loadTrack(P.queue[P.idx]); return renderQueue(); }
+    if (qrow.dataset.qi) { saveCurrentListeningSpot(); P.idx = +qrow.dataset.qi; $('#now-panel').scrollTop=0;return loadTrack(P.queue[P.idx]); }
     return;
   }
   const row = e.target.closest('.track[data-list]');
-  if (row && !e.target.closest('button,.handle,a')) { const ids = S.lists[row.dataset.list]; return playList(ids, +row.dataset.i, { context: ids.context || contextName(), ctxRoute: collectionRoute() }); }
+  if (row && !e.target.closest('button,.handle,a')) {
+    const ids=S.lists[row.dataset.list];
+    return playSelection(ids,+row.dataset.i,{context:ids.context||contextName(),ctxRoute:collectionRoute()});
+  }
   const lyr = e.target.closest('.lyrics [data-t]');
   if (lyr) { engine.el.currentTime = +lyr.dataset.t; P.follow = true; $('#lyrics-return').hidden = true; if (engine.el.paused) engine.el.play(); }
 });
