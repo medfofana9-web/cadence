@@ -18,6 +18,8 @@
 <body class="is-paused">
 <div id="backdrop" aria-hidden="true"><div class="bd on"></div><div class="bd"></div><div class="bd-grain"></div></div>
 <div id="app">
+  <div class="mac-bar"><button data-action="mac-menu" aria-label="Open navigation"><svg><use href="#i-list"/></svg></button><a href="#/home">FOF Music</a><a href="#/connect" aria-label="FOF Connect"><svg><use href="#i-airplay2"/></svg></a></div>
+  <dialog id="mac-menu" aria-label="FOF Music navigation"></dialog>
   <aside class="sidebar">
     <div class="brand"><img src="icons/icon.svg" alt=""><span>FOF Music</span></div>
     <nav>
@@ -73,18 +75,12 @@
       <div class="vol"><svg id="vol-icon"><use href="#i-vol"/></svg><input type="range" id="p-vol" min="0" max="100" value="100" aria-label="Volume"></div>
     </div>
     <button class="play-btn mini-only" id="p-play-mini" data-action="toggle"><svg><use href="#i-play"/></svg></button>
+    <button class="mac-skip" data-action="next" aria-label="Next song"><svg><use href="#i-next"/></svg></button><button class="mac-skip" data-action="open-queue" aria-label="Open queue"><svg><use href="#i-queue"/></svg></button>
     <div class="mini-progress"><div id="p-mini-bar"></div></div>
   </footer>
 
   <div class="tabdock">
-    <nav class="tabbar">
-      <a data-route="home" href="#/home"><svg><use href="#i-home"/></svg><span>Home</span></a>
-      <a data-route="new" href="#/new"><svg><use href="#i-new"/></svg><span>Discover</span></a>
-      <a data-route="library" href="#/library"><svg><use href="#i-grid"/></svg><span>Library</span></a>
-      <a data-route="books" href="#/books"><svg><use href="#i-book"/></svg><span>Books</span></a>
-      <a data-route="quran" href="#/quran"><svg><use href="#i-quran"/></svg><span>Quran</span></a>
-    </nav>
-    <a class="tab-search" data-route="search" href="#/search" aria-label="Search"><svg><use href="#i-search"/></svg></a>
+    <nav class="tabbar"><a data-route="home" href="#/home"><svg><use href="#i-home"/></svg><span>Home</span></a><a data-route="search" href="#/search"><svg><use href="#i-search"/></svg><span>Search</span></a><a data-route="library" href="#/library"><svg><use href="#i-library"/></svg><span>Library</span></a><a data-route="insights" href="#/insights"><svg><use href="#i-chart"/></svg><span>Stats</span></a><a data-route="personal" href="#/personal"><svg><use href="#i-album"/></svg><span>Personal</span></a></nav>
   </div>
 </div>
 
@@ -94,7 +90,7 @@
     <button class="now-grab" data-action="close-now" aria-label="Close"></button>
     <button class="icon-btn" data-action="close-now" aria-label="Close"><svg><use href="#i-down"/></svg></button>
     <div class="now-from muted" id="now-from"></div>
-    <div class="now-head-r"><button class="icon-btn" id="lyrics-expand" data-action="lyrics-full" aria-label="Full-screen lyrics"><svg><use href="#i-expand"/></svg></button><button class="icon-btn" data-action="track-menu-current" aria-label="More"><svg><use href="#i-more"/></svg></button></div>
+    <button class="sound-tools" data-action="sound-tools" aria-label="Playback tools"><svg><use href="#i-chart"/></svg></button><div class="now-head-r"><button class="icon-btn" id="lyrics-expand" data-action="lyrics-full" aria-label="Full-screen lyrics"><svg><use href="#i-expand"/></svg></button><button class="icon-btn" data-action="track-menu-current" aria-label="More"><svg><use href="#i-more"/></svg></button></div>
   </header>
   <div class="now-body">
     <div class="now-left">

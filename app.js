@@ -579,7 +579,7 @@ async function initCloud() {
 }
 
 function renderSyncView() {
-  if (['home', 'albums', 'artists', 'songs', 'imports', 'settings', 'import'].includes(S.route)) render();
+  if (['home','library','personal', 'albums', 'artists', 'songs', 'imports', 'settings', 'import'].includes(S.route)) render();
 }
 let artRepaired = false, librarySync;
 const missingCloudTracks = new Set();
@@ -784,6 +784,7 @@ async function applyUpdate({ manual = false } = {}) {
 function go(r) { S.freshNav = true; location.hash = '#/' + r; }
 $('#main').addEventListener('scroll', () => { S.scroll[location.hash] = $('#main').scrollTop; mountSoon(); }, { passive: true });
 function route(ev) {
+  $('#mac-menu')?.close();
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'home';
   if (h === 'drive' && ev?.oldURL && !ev.oldURL.includes('#/drive')) S.driveFrom = decodeURIComponent(ev.oldURL.split('#/')[1] || 'home');
   document.documentElement.classList.toggle('drive-on', h === 'drive');
@@ -793,7 +794,7 @@ function route(ev) {
   S.route = i < 0 ? h : h.slice(0, i);
   S.param = i < 0 ? '' : h.slice(i + 1);
   $('#view').dataset.screen = S.route;
-  const libRoutes = ['imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'insights', 'duplicates', 'history', 'replay', 'import'];
+  const libRoutes = ['imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'duplicates', 'history', 'replay', 'import'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
     a.classList.toggle('active', r === S.route || (r === 'new' && ['dz-artist', 'dz-album'].includes(S.route)) || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters', 'english'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
@@ -1367,7 +1368,7 @@ document.addEventListener('change',e=>{
 
 function homeHead() {
   const h=new Date().getHours(), greeting=h<5?'Good evening':h<12?'Good morning':h<18?'Good afternoon':'Good evening';
-  return `<header class="fh-top"><div><strong>FOF Music</strong><h1>${greeting}</h1></div>
+  return `<header class="fh-top"><div><h1>${greeting}</h1></div>
     <a class="fh-connect" href="#/insights" aria-label="Stats">${icon('chart')}</a><a class="fh-connect" href="#/connect" aria-label="FOF Connect" title="FOF Connect">${icon('airplay2')}</a>${avatarLink()}</header>
     <nav class="fof-links" aria-label="Quick access">${visible().length?'<button data-action="flow">Flow</button>':'<a href="#/new">Discover</a>'}<a href="#/drive">Drive</a><a href="#/quran">Quran</a><a href="#/podcasts">Podcasts</a></nav>`;
 }
@@ -1868,16 +1869,40 @@ function recentAlbumsShelf() {
   const g = [...groups('album')].filter(([, ts]) => !ts.some(isBook)).sort((a, b) => newest(b[1]) - newest(a[1])).slice(0, 12);
   return g.length >= 3 ? shelf('Recently Added', g.map(([k, ts]) => collCard({ href: 'album/' + k, title: k.split('\u0001')[0], sub: k.split('\u0001')[1], tracks: ts })).join(''), { more: 'albums' }) : '';
 }
-VIEWS.library = () => {
+function macLinks(){
+  const link=(path,name,ic)=>`<a href="#/${path}" class="${S.route===path?'selected':''}">${icon(ic)}${name}</a>`;
+  return `<div class="mac-nav"><div class="mac-brand">FOF Music <button onclick="this.closest('dialog').close()" aria-label="Close navigation">${icon('x')}</button></div>
+  ${link('home','Home','home')}${link('search','Search','search')}${link('library','Library','library')}${link('insights','Stats','chart')}${link('personal','Personal library','album')}${link('settings','Settings','gear')}
+  <hr><button data-action="new-playlist">${icon('plus')} New Playlist</button>${link('liked','Liked Music','heart')}
+  ${[...S.playlists.values()].map(p=>`<a href="#/playlist/${encodeURIComponent(p.id)}">${T(p.tracks[0])?`<img src="${esc(artOf(T(p.tracks[0])))}" alt="">`:icon('list')}<span>${esc(p.name)}<small>${p.tracks.length} tracks</small></span></a>`).join('')}
+  <hr>${link('offline','Offline music','saved')}${link('history','History','clock')}${link('replay','Replay','spark')}${link('cleanup','Library health','check')}${link('new','Discover','new')}${link('books','Audiobooks','book')}${link('quran','Quran','quran')}${link('podcasts','Podcasts','podcast')}${link('drive','Drive','car')}${link('connect','FOF Connect','airplay2')}${link('import','Add music','upload')}</div>`;
+}
+function macMenu(){
+  const d=$('#mac-menu');d.innerHTML=macLinks();d.showModal();d.scrollTop=0;
+  d.onclick=e=>{if(e.target===d||e.target.closest('a,button'))d.close();};
+}
+VIEWS.library=()=>{
+  const q=S.libraryQuery||'',filter=fold(q);
+  const tracks=sorted(visible().filter(t=>!filter||fold([t.artist,t.title,t.album].join(' ')).includes(filter)),S.settings.songSort,S.settings.songDir);
+  const k=listKey(tracks.map(t=>t.id),'Your songs');
+  const tabs=[['library','Songs'],['albums','Albums'],['artists','Artists'],['liked','Liked'],['personal','Playlists']];
+  return `<div class="mac-library"><div class="ml-head"><h1>Library</h1><button data-action="new-playlist">${icon('plus')} New Playlist</button></div>
+  <nav>${tabs.map(([r,n])=>`<a href="#/${r}">${n}</a>`).join('')}</nav>
+  <div class="ml-tools"><label>${icon('search')}<input id="ml-filter" type="search" aria-label="Search library" placeholder="Search your library" value="${esc(q)}"></label><button data-action="song-sort-menu" aria-label="Sort songs">${icon('list')}</button></div>
+  ${tracks.length?`<div class="ml-play"><div><b>Your songs</b><small>${tracks.length.toLocaleString()} ${tracks.length===1?'track':'tracks'} · ${songHours(tracks)}</small></div><button data-action="ml-actions" data-id="${k}" aria-label="Song list actions">${icon('more')}</button><button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play songs">${icon('play')}</button></div>
+  ${trackRows(tracks,{key:k,context:'Your songs',cols:[],header:false,clean:true})}`:q?'<p>No matching songs</p>':libraryWelcome()}</div>`;
+};
+
+VIEWS.personal = () => {
   const pls = [...S.playlists.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const row = (href, icon, label, n) => `<a class="lib-row" href="#/${href}"><svg><use href="#i-${icon}"/></svg><span>${label}</span><span class="muted">${n ?? ''}</span><svg class="chev"><use href="#i-back"/></svg></a>`;
   const smarts = Object.entries(SMART).filter(([, d]) => !d.moment).map(([k, d]) => [k, d, d.get(visible())]).filter(x => x[2].length);
-  return `<div class="page-head am-head"><h1>Library</h1>${avatarLink()}</div>
+  return `<div class="page-head am-head"><h1>Personal library</h1>${avatarLink()}</div>
+    <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions">${S.playlists.size ? '' : '<a class="see-all" data-action="pick-playlists">Import from Apple Music</a>'}<a class="see-all" data-action="new-playlist">New playlist</a></div></div>
+    ${pls.length ? `<div class="grid">${pls.map(p => collCard({ href: 'playlist/' + p.id, title: p.name, sub: count(p.tracks.length), tracks: p.tracks.map(id => T(id)).filter(Boolean), img: S.plCovers.get(p.id) })).join('')}</div>` : '<p class="muted">No playlists yet.</p>'}</section>
     <div class="lib-rows">${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('songs', 'note', 'Songs', visible().length)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
     ${recentAlbumsShelf()}
     ${momentShelf()}
-    <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions">${S.playlists.size ? '' : '<a class="see-all" data-action="pick-playlists">Import from Apple Music</a>'}<a class="see-all" data-action="new-playlist">New playlist</a></div></div>
-    ${pls.length ? `<div class="grid">${pls.map(p => collCard({ href: 'playlist/' + p.id, title: p.name, sub: count(p.tracks.length), tracks: p.tracks.map(id => T(id)).filter(Boolean), img: S.plCovers.get(p.id) })).join('')}</div>` : '<p class="muted">No playlists yet.</p>'}</section>
     ${smarts.length ? `<section class="section"><div class="section-head"><h2>Smart playlists</h2></div><div class="grid">${smarts.map(([k, d, ts]) => collCard({ href: 'smart/' + k, title: d.title, sub: count(ts.length), tracks: ts, badge: '<svg><use href="#i-spark"/></svg>' })).join('')}</div></section>` : ''}`;
 };
 VIEWS.history = () => {
@@ -4256,6 +4281,13 @@ document.addEventListener('click', async e => {
       case 'like-current': return current() && like(current().id);
       case 'track-menu': return trackMenu(e, id);
       case 'track-menu-current': return current() && trackMenu(e, current().id, { player: true });
+      case 'ml-actions': {
+        const ids=Array.from(S.lists[id]||[]);
+        if(!ids.length)return;
+        return menu(e,[['Play next',()=>{insertNext(ids);toast('Plays next');}],['Add to queue',()=>{addQueue(ids);toast('Added to queue');}],['Add to playlist…',()=>addToPlaylistSheet(ids)],['Create playlist',()=>newPlaylist(ids)]]);
+      }
+      case 'sound-tools': return menu(e,[['Equalizer',eqSheet],['Playback speed · '+(P.speed||1)+'×',()=>setTimeout(()=>menu(e,SPEEDS.map(rate=>[rate+'×',()=>{P.speed=rate;engine.setRate(rate);toast(rate+'×');}])),30)],['Sleep timer',()=>setTimeout(()=>sleepMenu(e),30)],['Save queue as playlist',()=>newPlaylist([...new Set(P.queue.slice(Math.max(0,P.idx)))])],['Song radio',()=>current()&&radio(current().id)]]);
+      case 'mac-menu': return macMenu();
       case 'open-now': return openNow();
       case 'close-now': return closeNow();
       case 'open-lyrics': return openNow('lyrics');
@@ -4471,6 +4503,9 @@ document.addEventListener('input', e => {
       S.param = q; const pos = Math.min(e.target.selectionStart, q.length); render();
       const i = $('#search-input'); if (i) { i.focus(); i.setSelectionRange(pos, pos); }
     }, 90);
+  } else if (id === 'ml-filter') {
+    clearTimeout(searchT);const v=e.target.value;
+    searchT=setTimeout(()=>{if(S.route!=='library')return;S.libraryQuery=v;render();const f=$('#ml-filter');if(f){f.focus({preventScroll:true});f.setSelectionRange(v.length,v.length);}},120);
   } else if (id === 'song-filter' || id === 'pl-filter') {
     clearTimeout(searchT);
     const v = e.target.value, pl = e.target.dataset.pl;
