@@ -26,6 +26,7 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "routePicker", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setEQ", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "download", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "offlineIndex", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "downloadOnWifi", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "widget", returnType: CAPPluginReturnPromise),
@@ -158,6 +159,44 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
+    // Music must survive cache eviction. Exclude replaceable downloads from iCloud backup.
+    private func musicDirectory() -> URL {
+        var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OfflineMusic", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try? folder.setResourceValues(flags)
+        return folder
+    }
+    private func audioFile(_ name: String) -> URL {
+        let old = dir().appendingPathComponent(name)
+        guard name.hasPrefix("song-"), !name.contains("/") else { return old }
+        let file = musicDirectory().appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: old.path) && !FileManager.default.fileExists(atPath: file.path) {
+            try? FileManager.default.moveItem(at: old, to: file)
+        }
+        return file
+    }
+    @objc func offlineIndex(_ call: CAPPluginCall) {
+        let folder = musicDirectory()
+        let file = folder.appendingPathComponent("playlist.json")
+        do {
+            if let items = call.getArray("items", JSObject.self) {
+                try JSONSerialization.data(withJSONObject: items).write(to: file, options: .atomic)
+                return call.resolve()
+            }
+            let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+            var result = [JSObject]()
+            if let data = try? Data(contentsOf: file), let rows = try JSONSerialization.jsonObject(with: data) as? [JSObject] {
+                for var row in rows {
+                    guard let name = row["name"] as? String, name.hasPrefix("song-"), names.contains(name) else { continue }
+                    row["path"] = folder.appendingPathComponent(name).path
+                    result.append(row)
+                }
+            }
+            call.resolve(["items": result])
+        } catch { call.reject("Could not access offline playlist") }
+    }
     @objc func writeFile(_ call: CAPPluginCall) {
         guard let name = call.getString("name"), let b64 = call.getString("data"), let data = Data(base64Encoded: b64) else { return call.reject("bad data") }
         let url = dir().appendingPathComponent(name)
@@ -168,7 +207,7 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     @objc func hasFile(_ call: CAPPluginCall) {
         guard let name = call.getString("name") else { return call.resolve(["path": ""]) }
-        let url = dir().appendingPathComponent(name)
+        let url = audioFile(name)
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         call.resolve(["path": size > 0 && size == (call.getInt("size") ?? size) ? url.path : ""])
     }
@@ -193,12 +232,17 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func downloadFile(_ call: CAPPluginCall, wifiOnly: Bool) {
         guard let s = call.getString("url"), let u = URL(string: s), let name = call.getString("name") else { return call.reject("bad url") }
-        let dest = dir().appendingPathComponent(name)
+        let dest = audioFile(name)
         if FileManager.default.fileExists(atPath: dest.path) { return call.resolve(["path": dest.path]) }
         var request = URLRequest(url: u)
         request.allowsCellularAccess = !wifiOnly
         URLSession.shared.downloadTask(with: request) { tmp, resp, err in
             guard let tmp = tmp, err == nil, ((resp as? HTTPURLResponse)?.statusCode ?? 200) < 400 else { return call.reject(err?.localizedDescription ?? "download failed") }
+            if name.hasPrefix("song-") {
+                let mime = resp?.mimeType ?? ""
+                guard (resp as? HTTPURLResponse)?.statusCode == 200, !mime.hasPrefix("text/"), !mime.contains("json"),
+                      ((try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0 else { return call.reject("invalid audio") }
+            }
             try? FileManager.default.removeItem(at: dest)
             do { try FileManager.default.moveItem(at: tmp, to: dest); call.resolve(["path": dest.path]) }
             catch { call.reject(error.localizedDescription) }
@@ -229,7 +273,7 @@ public class FofPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func removeFile(_ call: CAPPluginCall) {
-        if let name = call.getString("name") { try? FileManager.default.removeItem(at: dir().appendingPathComponent(name)) }
+        if let name = call.getString("name") { try? FileManager.default.removeItem(at: audioFile(name)) }
         call.resolve()
     }
 

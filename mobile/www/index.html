@@ -1,3 +1,42 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<style>html,body{margin:0;height:100%;background:#09090a;color:#fff;font:17px -apple-system,system-ui;display:flex;align-items:center;justify-content:center;text-align:center}button{margin-top:16px;background:#e5484d;color:#fff;border:0;border-radius:22px;padding:12px 22px;font:600 16px -apple-system}</style></head>
-<body><div><b>Fof Music can’t connect</b><p style="color:#999;margin:8px 24px 0">Check your internet connection.</p><button onclick="location.href='https://medfofana9-web.github.io/cadence/'">Try again</button></div></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FOF Music</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:white;background:linear-gradient(#391629,#10101b 42vh) fixed;font:16px -apple-system,system-ui;padding:calc(env(safe-area-inset-top) + 22px) 18px calc(env(safe-area-inset-bottom) + 170px)}
+header,nav{display:flex;align-items:center;justify-content:space-between;gap:8px}h1{letter-spacing:-1px;margin:22px 0 8px}p,small{color:#c6bfd0}small{display:block;margin-top:4px}button,input{font:inherit;color:white;background:#ffffff15;border:none;border-radius:24px;padding:12px 16px}input{width:100%;margin-bottom:12px}section button{display:block;width:100%;text-align:left;background:none;border-bottom:1px solid #ffffff12;border-radius:0;padding:12px 0}button.active{color:#ff487a}footer{position:fixed;bottom:0;left:0;right:0;background:#201827;padding:16px 18px calc(env(safe-area-inset-bottom) + 14px)}#now{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px}#toggle{background:#ee1858;flex:1}
+</style></head><body>
+<header><strong>FOF Music</strong><button id="retry">Reconnect</button></header>
+<h1>Offline playlist</h1><p id="status">Checking downloads…</p><input id="filter" type="search" placeholder="Find a song or artist"><section></section>
+<footer hidden><strong id="now"></strong><nav><button id="prev">Previous</button><button id="toggle">Play</button><button id="next">Next</button></nav></footer>
+<script>
+const $=id=>document.getElementById(id);
+let player,items=[],index=-1,playing=false;
+$('retry').onclick=()=>{player?.pause({id:0});location.replace('https://medfofana9-web.github.io/cadence/')};
+function draw(){
+ const q=$('filter').value.toLowerCase(),list=document.createDocumentFragment();
+ items.forEach(({title,artist},i)=>{
+  if(!(title+' '+artist).toLowerCase().includes(q))return;
+  const row=document.createElement('button'),sub=document.createElement('small');
+  row.textContent=title;sub.textContent=artist;row.append(sub);row.onclick=()=>play(i);
+  row.classList.toggle('active',i===index);list.append(row);
+ });
+ document.querySelector('section').replaceChildren(list);
+}
+function state(on){playing=on;$('toggle').textContent=on?'Pause':'Play'}
+async function play(i){
+ index=(i+items.length)%items.length;const t=items[index];
+ $('now').textContent=t.title+' · '+t.artist;draw();state(true);
+ try{await player.load({id:0,url:t.path,autoplay:true})}catch{failed()}
+}
+function failed(){state(false);$('now').textContent='Unable to play this file. Try the next song.'}
+$('filter').oninput=draw;
+$('prev').onclick=()=>play(index-1);
+$('next').onclick=()=>play(index+1);
+$('toggle').onclick=async()=>{if(index<0)return play(0);await player[playing?'pause':'play']({id:0});state(!playing)};
+(async()=>{
+ player=window.Capacitor.registerPlugin('FofPlayer');
+ items=(await player.offlineIndex({})).items;
+ $('status').textContent=items.length?items.length+' saved on this iPhone':'Reconnect to save your first songs.';
+ if(!items.length)return;
+ document.querySelector('footer').hidden=false;draw();
+ player.addListener('ended',()=>play(index+1));player.addListener('error',failed);
+})().catch(()=>$('status').textContent='Reconnect to refresh your downloads.');
+</script></body></html>

@@ -1,3 +1,4 @@
+import {parseMusicLibrary} from './lib/music-sync.js';
 import {weekly} from './lib/weekly.js';
 import { appleLink, videoLink, musicHandoff } from './lib/catalog.js';
 import * as prayers from './lib/prayers.js';
@@ -55,7 +56,7 @@ const DAY = 86400000;
 /** Podcast episodes and Quran recitations play through the same player as songs but aren't part of your library. */
 const T = id => S.tracks.get(id) || S.ext.get(id);
 let extT;
-function saveExt(t) { S.ext.set(t.id, t); clearTimeout(extT); extT = setTimeout(() => kv.set('ext', [...S.ext.values()].filter(x => x.kind !== 'yt').slice(-300)), 400); }
+function saveExt(t) { S.ext.set(t.id, t); clearTimeout(extT); extT = setTimeout(() => kv.set('ext', [...S.ext.values()].filter(x => x.kind !== 'yt' && x.kind !== 'ytmusic').slice(-300)), 400); }
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -190,6 +191,7 @@ function listenToOtherTabs() {
 const oneTab = (name, fn) => navigator.locks ? navigator.locks.request('fof-' + name, { ifAvailable: true }, lock => lock ? fn() : null) : fn();
 async function saveTrack(t, { sync = true } = {}) {
   if (t.ext) return saveExt(t);
+  if(!S.tracks.has(t.id)&&t.cloud&&!t.local)requestOffline(t.id);
   S.tracks.set(t.id, t); S.indexDirty = true; S.ver++;
   try { await db.put('tracks', t.id, t); } catch (e) { if (isQuotaError(e)) quotaWarning(); throw e; }
   tell({ k: 'track', id: t.id });
@@ -470,6 +472,10 @@ async function boot() {
   setInterval(() => { if (S.folder && S.folderState !== 'needs-permission' && !IMP.running) scanFolder(); }, 30 * 1000);
   // songs that couldn't upload earlier (bad Wi-Fi, signed out) go up on their own
   setInterval(() => autoUpload(), 5 * 60 * 1000);
+  void checkOffPaths().then(()=>{refreshOffline();requestOffline()});
+  setInterval(()=>{if(!document.hidden&&navigator.onLine)void downloadMusic()},300000);
+  window.addEventListener('online',()=>{requestOffline();void downloadMusic(true)});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){requestOffline();void downloadMusic()}});
   setTimeout(autoOffline, 20000); setInterval(autoOffline, 15 * 60 * 1000);
   setInterval(syncPinnedPlaylists, 60000);
   navigator.connection?.addEventListener?.('change', syncPinnedPlaylists);
@@ -515,7 +521,7 @@ let authRecovery, authClient, authNoticeShown = false, authGeneration = 0;
 function useCloudSession(session) {
   if (S.signingOut || !session?.user) return;
   const was = S.user?.id;
-  S.user = session.user;
+  S.user = session.user; void downloadMusic();
   authNoticeShown = false;
   if (session.refresh_token) kv.set('authBackup', { refresh_token: session.refresh_token }).catch(console.warn);
   if (S.user.id !== was) {
@@ -547,7 +553,7 @@ async function recoverCloudSessionNow(c) {
       await kv.set('authBackup', null);
     }
     if (!S.user && !backup?.refresh_token) return;
-    S.user = null;
+    clearMusic(); S.user = null;
     render();
     if (!authNoticeShown) {
       authNoticeShown = true;
@@ -603,7 +609,7 @@ async function pullLibrary() {
         if (r.deleted) { if (local) { await removeLocal(r.id); changed = true; } continue; }
         const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloudPublishedAt: local?.cloudPublishedAt, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
         if (!merged.edited && !merged.reviewed && merged.category === 'Music') merged.title = meta.stripClipRange(merged.title) || merged.title;
-        if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
+        if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { if(S.lastSync&&isSong(merged)&&(!local||merged.liked&&!local.liked))urgentSongs.add(r.id); S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
       }
       const needArt = rows.filter(r => !r.deleted && !S.art.has(r.id)).map(r => r.id);
       if (needArt.length) {
@@ -644,7 +650,7 @@ async function pullLibrary() {
     setTimeout(pullIncoming, 4000);
     if (!artRepaired) { artRepaired = true; repairArt(); }
     checkLibraryFailed = false;
-    syncPinnedPlaylists();
+    syncPinnedPlaylists();requestOffline();refreshOffline();
     return true;
   } catch (e) { checkLibraryFailed = true; syncFailed(e); return false; }
   finally { checkPulls--; }
@@ -784,6 +790,7 @@ async function applyUpdate({ manual = false } = {}) {
 function go(r) { S.freshNav = true; location.hash = '#/' + r; }
 $('#main').addEventListener('scroll', () => { S.scroll[location.hash] = $('#main').scrollTop; mountSoon(); }, { passive: true });
 function route(ev) {
+  S.musicQuery='';
   $('#mac-menu')?.close();
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'home';
   if (h === 'drive' && ev?.oldURL && !ev.oldURL.includes('#/drive')) S.driveFrom = decodeURIComponent(ev.oldURL.split('#/')[1] || 'home');
@@ -794,7 +801,7 @@ function route(ev) {
   S.route = i < 0 ? h : h.slice(0, i);
   S.param = i < 0 ? '' : h.slice(i + 1);
   $('#view').dataset.screen = S.route;
-  const libRoutes = ['imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'duplicates', 'history', 'replay', 'import'];
+  const libRoutes = ['stream','downloads','imports', 'review', 'songs', 'artists', 'albums', 'liked', 'playlist', 'artist', 'album', 'library', 'smart', 'duplicates', 'history', 'replay', 'import'];
   $$('[data-route]').forEach(a => {
     const r = a.dataset.route;
     a.classList.toggle('active', r === S.route || (r === 'new' && ['dz-artist', 'dz-album'].includes(S.route)) || (r === 'library' && libRoutes.includes(S.route)) || (r === 'podcasts' && ['show', 'topic'].includes(S.route)) || (r === 'quran' && (['feysal', 'reciters', 'english'].includes(S.route) || (S.route === 'hadith' && !!a.closest('.tabbar')))) || (r === 'books' && S.route === 'book') || (r === 'replay' && S.route === 'insights'));
@@ -878,7 +885,7 @@ function rowHtml(t, i, key, opts) {
     ${opts.sortable ? '<div class="handle" title="Drag to reorder"><svg><use href="#i-grip"/></svg></div>' : ''}
     ${opts.clean ? '' : `<div class="num"><span class="n">${i + 1}</span><span class="eq"><i></i><i></i><i></i></span><svg class="hover-icon"><use href="#i-play"/></svg></div>`}
     <div class="th"><img loading="lazy" decoding="async" src="${artOf(t)}" alt="">${opts.clean ? '<span class="th-ov"><span class="eq"><i></i><i></i><i></i></span><svg class="hover-icon"><use href="#i-play"/></svg></span>' : ''}</div>
-    <div class="tmain"><div class="tt ellipsis">${esc(t.title)}${t.explicit ? '<span class="explicit">E</span>' : ''}${t.downloaded ? '<svg class="saved-mark" aria-label="On this device"><use href="#i-saved"/></svg>' : ''}</div><div class="ta ellipsis">${artistCredits(t.artist).map(name => `<a href="#/artist/${encodeURIComponent(name)}">${esc(name)}</a>`).join(', ')}</div></div>
+    <div class="tmain"><div class="tt ellipsis">${esc(t.title)}${t.explicit ? '<span class="explicit">E</span>' : ''}${(isOff(t)||t.fileReady) ? '<svg class="saved-mark" aria-label="On this device"><use href="#i-saved"/></svg>' : ''}</div><div class="ta ellipsis">${artistCredits(t.artist).map(name => `<a href="#/artist/${encodeURIComponent(name)}">${esc(name)}</a>`).join(', ')}</div></div>
     ${opts.cols.map(c => c === 'album' ? `<div class="tc ellipsis">${t.album ? `<a href="#/album/${encodeURIComponent(t.album + '\u0001' + albumArtist(t))}">${esc(opts.clean ? t.album.replace(/\*+/g, '').trim() : t.album)}</a>` : `<span class="dim">${esc(t.category === 'Music' ? (opts.clean ? 'Single' : '') : opts.clean ? '' : t.category)}</span>`}</div>`
       : c === 'added' ? `<div class="tc">${ago(t.addedAt)}</div>` : c === 'plays' ? `<div class="tc num-r">${t.plays || 0}</div>` : `<div class="tc">${ago(t.lastPlayed)}</div>`).join('')}
     <button class="icon-btn like-btn ${t.liked ? 'on' : ''}" data-action="like" data-id="${t.id}" aria-label="Like"><svg><use href="#i-heart"/></svg></button>
@@ -1267,7 +1274,7 @@ function phoneHome(all){
  if(theme!=='All')return head+phoneBrowse(theme,false);
  const pins=phoneShortcuts().items;
  const shortcuts=`<section class="fm-block"><h2>Shortcuts</h2><div class="fm-pins">${pins.map(([id,n])=>`<a href="#/${esc(id)}">${esc(n)}</a>`).join('')}<button data-action="fm-pins">${icon('plus')}${pins.length?'Edit':'Add a shortcut'}</button></div></section>`;
- if(!all.length)return head+libraryWelcome()+shortcuts+contRow(continueItems())+phoneTiles('For you',['Afrobeats','Hip-Hop','R&B','Amapiano'],songs);
+ if(!all.length)return head+streamShelf()+libraryWelcome()+shortcuts+contRow(continueItems())+phoneTiles('For you',['Afrobeats','Hip-Hop','R&B','Amapiano'],songs);
  const score=t=>(t.plays||0)+Number(!!t.liked)*4+1;
  const ranked=kind=>[...groups(kind)].map(([name,ts])=>[name,ts.filter(isSong)]).filter(([n,ts])=>ts.length&&n&&!/^unknown/i.test(n)).map(([n,ts])=>[n,ts,ts.reduce((sum,t)=>sum+score(t),0)]).sort((a,b)=>b[2]-a[2]).slice(0,12);
  const artists=ranked('creditedArtist').map(([n,ts])=>`<a class="fm-face" href="#/artist/${encodeURIComponent(n)}"><img loading="lazy" alt="" src="${esc(artistImg(ts,n))}"><span><b>${esc(n)}</b>${count(ts.length)}</span></a>`).join('');
@@ -1277,7 +1284,7 @@ function phoneHome(all){
  const quick=picks.map((t,i)=>`<div><button data-play-list="${k}" data-i="${i}"><img loading="lazy" alt="" src="${esc(artOf(t))}"><span><b>${esc(t.title)}</b>${esc(t.artist)}</span></button><button data-action="track-menu" data-id="${esc(t.id)}" aria-label="Song options">${icon('more')}</button></div>`).join('');
  const recent=SMART['recently-played'].get().slice(0,14),rk=listKey(recent.map(t=>t.id),'Listen again');
  const added=[...songs].sort(byAdded).slice(0,14),ak=listKey(added.map(t=>t.id),'Recently added');
- return head+shortcuts+phoneRail('Familiar Artists',artists,'artists')+contRow(continueItems())+
+ return head+streamShelf()+shortcuts+phoneRail('Familiar Artists',artists,'artists')+contRow(continueItems())+
  (quick?`<section class="fm-block"><h2>Quick picks</h2><div class="fm-quick">${quick}</div></section>`:'')+
  phoneRail('Albums for you',albums,'albums')+phoneRail('Listen again',recent.map((t,i)=>trackCard(t,rk,i)).join(''),'smart/recently-played')+
  phoneRail('Mixed for you',dailyMixes().map(mixCard).join(''))+
@@ -1725,7 +1732,7 @@ VIEWS.search = () => {
   }
   const filter = S.searchView || 'all';
   const tabs = `<div class="chips" aria-label="Search filters">${[['all', 'All'], ['library', 'In Library'], ['discover', 'Songs online'], ['shows', 'Podcasts']].map(([key, label]) => `<button class="chip ${key === filter ? 'on' : ''}" aria-pressed="${key === filter}" data-action="search-view" data-view="${key}">${label}</button>`).join('')}</div>`;
-  const page = `<div class="page-head"><h1>Search</h1></div>${input}${tabs}`;
+  const page = `<div class="page-head"><h1>Search</h1></div>${input}${tabs}${filter==='all'||filter==='library'?musicResults(q):''}`;
   const hint = q.trim().length < 2 ? 'Enter at least two characters.' : '';
   const online = (name, id) => `<section class="section"><div class="section-head"><h2>${name}</h2></div><div id="${id}" aria-live="polite">${hint}</div></section>`;
   const discover = (filter === 'all' || filter === 'discover' ? online('Songs online', 'discover-results') : '') +
@@ -1976,7 +1983,7 @@ function recentAlbumsShelf() {
 function macLinks(){
   const link=(path,name,ic)=>`<a href="#/${path}" class="${S.route===path?'selected':''}">${icon(ic)}${name}</a>`;
   return `<div class="mac-nav"><div class="mac-brand">FOF Music <button onclick="this.closest('dialog').close()" aria-label="Close navigation">${icon('x')}</button></div>
-  ${link('home','Home','home')}${link('search','Search','search')}${link('library','Library','library')}${link('insights','Stats','chart')}${link('personal','Personal library','album')}${link('settings','Settings','gear')}
+  ${link('home','Home','home')}${link('search','Search','search')}${link('library','Library','library')}${link('downloads','Offline playlist','saved')}${link('stream','YouTube Music','play')}${link('insights','Stats','chart')}${link('personal','Personal library','album')}${link('settings','Settings','gear')}
   <hr><button data-action="new-playlist">${icon('plus')} New Playlist</button>${link('liked','Liked Music','heart')}
   ${[...S.playlists.values()].map(p=>`<a href="#/playlist/${encodeURIComponent(p.id)}">${T(p.tracks[0])?`<img src="${esc(artOf(T(p.tracks[0])))}" alt="">`:icon('list')}<span>${esc(p.name)}<small>${p.tracks.length} tracks</small></span></a>`).join('')}
   <hr>${link('offline','Offline music','saved')}${link('history','History','clock')}${link('replay','Replay','spark')}${link('cleanup','Library health','check')}${link('new','Discover','new')}${link('books','Audiobooks','book')}${link('quran','Quran','quran')}${link('podcasts','Podcasts','podcast')}${link('drive','Drive','car')}${link('connect','FOF Connect','airplay2')}${link('import','Add music','upload')}</div>`;
@@ -1985,13 +1992,155 @@ function macMenu(){
   const d=$('#mac-menu');d.innerHTML=macLinks();d.showModal();d.scrollTop=0;
   d.onclick=e=>{if(e.target===d||e.target.closest('a,button'))d.close();};
 }
+let musicSnapshot=null,musicOwner='',musicRequest=0,musicBusy=false,musicError='',musicLast=0;
+function clearMusic(){
+ musicRequest++;musicOwner='';musicBusy=false;musicSnapshot=null;musicError='';musicLast=0;
+ if(current()?.kind==='ytmusic'){
+  pausePlayback();ytAudio.release();closeNow();P.queue=[];P.idx=-1;$('#player').classList.add('empty');
+ }else if(P.queue.some(id=>id.startsWith('ym-'))){
+  P.idx-=P.queue.slice(0,Math.max(0,P.idx)).filter(id=>id.startsWith('ym-')).length;
+  P.queue=P.queue.filter(id=>!id.startsWith('ym-'));
+ }
+ for(const [id,t] of S.ext)if(t.kind==='ytmusic')S.ext.delete(id);
+ S.musicQuery='';
+}
+async function downloadMusic(manual=false){
+ const owner=S.user?.id;if(!owner)return;
+ if(musicOwner!==owner){clearMusic();musicOwner=owner;}
+ if(musicBusy||(!manual&&Date.now()-musicLast<120000))return;
+ musicBusy=true;musicError='';musicLast=Date.now();
+ const seq=++musicRequest,active=()=>seq===musicRequest&&S.user?.id===owner;
+ try{
+  const c=await cloud.sb();if(!active())return;
+  const {data,error}=await c.storage.from('music').download(owner+'/sync/youtube.json');
+  if(!active())return;
+  if(error){
+   if(/not found|does not exist/i.test(error.message)||Number(error.statusCode)===404){
+    clearMusic();musicOwner=owner;musicLast=Date.now();if(manual)toast('No Mac sync found yet.');render();return;
+   }
+   throw error;
+  }
+  const next=parseMusicLibrary(JSON.parse(await data.text()));
+  if(!active())return;
+  musicSnapshot=next;
+  requestOffline();
+  for(const t of next.all)S.ext.set(t.id,t);
+  if(manual)toast('YouTube Music refreshed');
+ }catch{if(active())musicError='Could not refresh YouTube Music.';}
+ finally{if(active()){
+  musicBusy=false;
+  if(['stream','library','home','search','personal'].includes(S.route)&&!document.activeElement?.matches('input'))render();
+ }}
+}
+function streamLink(){
+ return `<a class="ym-link" href="#/stream">${icon('play')}<span>YouTube Music<small>${musicSnapshot?musicSnapshot.songs.length+' saved songs · '+musicSnapshot.playlists.length+' playlists':musicBusy?'Checking for your Mac library…':'Connect your Mac library'}</small></span>›</a>`;
+}
+const allowedMusic=ts=>ts.filter(t=>!(S.settings.hideExplicit&&t.explicit));
+function streamShelf(){
+ if(!musicSnapshot)return '';
+ const {history,shelves}=musicSnapshot;
+ return [{title:'Listen again · YouTube Music',tracks:history},...shelves.slice(0,4)].map((p,i)=>{
+  const tracks=allowedMusic(p.tracks).slice(0,16),k=listKey(tracks.map(t=>t.id),p.title);
+  return phoneRail(p.title,tracks.map((t,j)=>trackCard(t,k,j)).join(''),i?'stream/shelf-'+(i-1):'stream/history');
+ }).join('');
+}
+function musicResults(q){
+ if(!musicSnapshot||q.trim().length<2)return '';
+ const matches=allowedMusic(musicSnapshot.all).filter(t=>fold(t.title+' '+t.artist+' '+t.album).includes(fold(q))).slice(0,15);
+ return matches.length?`<div class="fm-block"><h2>YouTube Music</h2>${trackRows(matches,{context:'YouTube Music',clean:true,header:false,cols:[]})}</div>`:'';
+}
+function streamView(){
+ const m=musicSnapshot;
+ const header=`<div class="ml-head"><h1>YouTube Music</h1>${S.user?'<button data-action="ym-refresh">Refresh</button>':''}</div>
+ ${musicError?`<p role="status">${musicError}</p>`:''}`;
+ if(!m)return header+`<section class="ym-help"><h2>Bring your Mac library here</h2>
+ <p>Sign in to the same FOF Music account on both devices.</p>
+ <p>On Mac, sign in to YouTube Music. In Personal library, select <b>Sync to phone</b>. Then refresh here.</p>
+ ${S.user?`<p>${esc(S.user.email)} · ${musicBusy?'Checking…':'Signed in'}</p>`:'<a class="btn primary" href="#/settings/account">Sign in to FOF Music</a>'}
+ </section><a class="fm-new" href="#/personal">Personal library ›</a>`;
+ const tab=S.param||'songs';
+ const sections=[['songs','Songs'],['liked','Likes'],['playlists','Playlists'],['history','History'],['mixes','For you']];
+ const top=header+offlineLink()+`<a class="ym-link" href="#/library/all">Personal library ›</a><small class="ym-date">Songs without a matching FOF file require streaming.</small>`+`<p class="ym-date">From Mac · ${new Date(m.at).toLocaleString()}${m.skipped?' · Some sections unavailable':''}</p>
+ <nav class="fm-chips">${sections.map(([key,label])=>`<a class="${tab===key?'chosen':''}" href="#/stream/${key}">${label}</a>`).join('')}</nav>`;
+ if(tab==='playlists'||tab==='mixes'){
+  const lists=tab==='playlists'?m.playlists:m.shelves;
+  return top+(lists.length?lists.map((p,i)=>`<a class="ym-link" href="#/stream/${tab==='playlists'?'list':'shelf'}-${i}">${p.tracks.length?`<img src="${esc(p.tracks[0].art)}" loading="lazy" alt="">`:icon('list')}<span>${esc(p.title)}<small>${count(p.tracks.length)}</small></span>›</a>`).join(''):'<p>No collections in this sync.</p>');
+ }
+ const match=/^(list|shelf)-(\d+)$/.exec(tab);
+ const group=match?(match[1]==='list'?m.playlists:m.shelves)[+match[2]]:null;
+ const title=group?.title||({songs:'Saved songs',liked:'Liked Music',history:'YouTube history'}[tab]||'Songs');
+ const query=S.musicQuery||'',ts=allowedMusic(group?.tracks||(['songs','liked','history'].includes(tab)?m[tab]:m.songs)).filter(t=>!query||fold(t.title+' '+t.artist+' '+t.album).includes(fold(query)));
+ const files=fileIndex();
+ let offline=0,streamOnly=0;
+ for(const t of ts){
+  const file=matchedFile(t,files);
+  t.fileReady=!!file&&isOff(file);
+  if(t.fileReady)offline++;
+  if(!file)streamOnly++;
+ }
+ const k=listKey(ts.map(t=>t.id),title);
+ return top+`<div class="mac-library">${match?`<a href="#/stream/${match[1]==='list'?'playlists':'mixes'}">‹ Back to collections</a>`:''}
+ <div class="ml-tools"><label>${icon('search')}<input id="ym-filter" type="search" aria-label="Filter YouTube Music" value="${esc(query)}" placeholder="Filter this list"></label></div>
+ <div class="ml-play"><div><b>${esc(title)}</b><small>${offline} offline · ${streamOnly} streaming only</small></div>${ts.length?`<button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play">${icon('play')}</button>`:''}</div>
+ ${ts.length?trackRows(ts,{key:k,context:title,header:false,clean:true,cols:[]}):'<p>No songs here.</p>'}</div>`;
+}
+VIEWS.stream=streamView;
+const urgentSongs=new Set();
+let offlineTimer,indexTimer,checkPromise,lastCheck=0;
+function requestOffline(id){
+ if(!(IN_APP||IS_IOS))return;
+ if(id)urgentSongs.add(id);
+ clearTimeout(offlineTimer);
+ offlineTimer=setTimeout(()=>{if(pinWork)pinWork.finally(()=>requestOffline());else autoOffline()},250);
+}
+const readySongs=()=>visible().filter(t=>isSong(t)&&isOff(t)).sort((a,b)=>Number(!!b.liked)-Number(!!a.liked)||(b.addedAt||0)-(a.addedAt||0));
+function refreshOffline(){
+ clearTimeout(indexTimer);
+ indexTimer=setTimeout(async()=>{
+  S.offUseAt=0;
+  if(['downloads','stream','library','personal'].includes(S.route)&&!document.activeElement?.matches('input')&&!$('#sheet-root')?.childElementCount)render();
+  if(!NATIVE||!S.offPaths)return;
+  const items=readySongs().filter(t=>S.offPaths[t.id]).map(t=>({title:t.title,artist:t.artist,name:S.offPaths[t.id].name}));
+  await NATIVE.offlineIndex({items}).catch(()=>{});
+ },250);
+}
+function offlineLink(){
+ return `<a class="ym-link" href="#/downloads">${icon('saved')}<span>Offline playlist<small>${count(visible().filter(t=>isSong(t)&&isOff(t)).length)} on this device</small></span>›</a>`;
+}
+VIEWS.downloads=()=>{
+ const ts=readySongs(),k=listKey(ts.map(t=>t.id),'Offline playlist');
+ return `<div class="mac-library"><div class="ml-head"><h1>Offline playlist</h1><a href="#/offline" aria-label="Download settings">${icon('settings')}</a></div>
+ <div class="ml-play"><div><b>${count(ts.length)} ready</b><small>${downloading?'Saving music…':S.settings.autoOffline===false?'Automatic saves paused':offSet().wifiOnly?'Auto-save on Wi-Fi':'Automatic saves on'}</small></div>
+ ${ts.length?`<button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play">${icon('play')}</button>`:''}</div>
+ ${ts.length?trackRows(ts,{key:k,context:'Offline playlist',header:false,clean:true,cols:[]}):'<p class="ym-help">Add audio files to your personal library and keep FOF Music open on Wi-Fi to save them here.</p>'}</div>`;
+};
+function fileKey(t){
+ const title=fold(t.title),artist=fold(t.artist);
+ return title&&artist&&artist!=='unknown artist'?JSON.stringify([title,artist]):null;
+}
+function fileIndex(){
+ const map=new Map();
+ for(const x of visible()){
+   const key=fileKey(x);if(!key||!isSong(x))continue;
+   if(!map.has(key))map.set(key,[]);
+   map.get(key).push(x);
+ }
+ return map;
+}
+function matchedFile(t,index=fileIndex()){
+ const matches=(index.get(fileKey(t))||[]).filter(x=>!t.duration||!x.duration||Math.abs(x.duration-t.duration)<=3);
+ return matches.length===1?matches[0]:null;
+}
+function openMusic(t){window.open('https://music.youtube.com/watch?v='+t.vid,'_blank','noopener')}
+
 VIEWS.library=()=>{
+  if(!S.param&&musicSnapshot&&navigator.onLine)return streamView();
   const q=S.libraryQuery||'',filter=fold(q);
   const source=visible().filter(t=>S.param==='uploads'?t.cloud:S.param==='local'?(t.local||t.downloaded):true);
   const tracks=sorted(source.filter(t=>!filter||fold([t.artist,t.title,t.album].join(' ')).includes(filter)),S.settings.songSort,S.settings.songDir);
   const k=listKey(tracks.map(t=>t.id),'Your songs');
   const tabs=[['library/all','All'],['library','Songs'],['albums','Albums'],['artists','Artists'],['liked','Liked'],['personal','Playlists'],['library/uploads','Uploads'],['library/local','Local']];
-  return `<div class="mac-library"><div class="ml-head"><h1>Library</h1><a href="#/import" aria-label="Import music">${icon('upload')}</a><button data-action="new-playlist">${icon('plus')} New Playlist</button></div>
+  return `<div class="mac-library"><div class="ml-head"><h1>Library</h1><a href="#/import" aria-label="Import music">${icon('upload')}</a><button data-action="new-playlist">${icon('plus')} New Playlist</button></div>${offlineLink()}${streamLink()}
   <nav class="fm-chips">${tabs.map(([r,n])=>`<a class="${r===('library'+(S.param?'/'+S.param:''))?'chosen':''}" href="#/${r}">${n}</a>`).join('')}</nav>
   ${S.param==='all'?phoneRail('Playlists',[...S.playlists.values()].slice(0,12).map(p=>collCard({href:'playlist/'+p.id,title:p.name,sub:count(p.tracks.length),tracks:p.tracks.map(T).filter(Boolean),img:S.plCovers.get(p.id)})).join(''),'personal')+recentAlbumsShelf():''}
   <div class="fm-libbox"><div class="ml-tools"><label>${icon('search')}<input id="ml-filter" type="search" aria-label="Search library" placeholder="Search your library" value="${esc(q)}"></label><button data-action="song-sort-menu" aria-label="Sort songs">${icon('list')}</button></div>
@@ -2003,7 +2152,7 @@ VIEWS.personal = () => {
   const pls = [...S.playlists.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const row = (href, icon, label, n) => `<a class="lib-row" href="#/${href}"><svg><use href="#i-${icon}"/></svg><span>${label}</span><span class="muted">${n ?? ''}</span><svg class="chev"><use href="#i-back"/></svg></a>`;
   const smarts = Object.entries(SMART).filter(([, d]) => !d.moment).map(([k, d]) => [k, d, d.get(visible())]).filter(x => x[2].length);
-  return `<div class="page-head am-head"><h1>Personal library</h1>${avatarLink()}</div>
+  return `<div class="page-head am-head"><h1>Personal library</h1>${avatarLink()}</div>${offlineLink()}${streamLink()}
     <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions">${S.playlists.size ? '' : '<a class="see-all" data-action="pick-playlists">Import from Apple Music</a>'}<a class="see-all" data-action="new-playlist">New playlist</a></div></div>
     ${pls.length ? `<div class="grid">${pls.map(p => collCard({ href: 'playlist/' + p.id, title: p.name, sub: count(p.tracks.length), tracks: p.tracks.map(id => T(id)).filter(Boolean), img: S.plCovers.get(p.id) })).join('')}</div>` : '<p class="muted">No playlists yet.</p>'}</section>
     <div class="lib-rows">${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('songs', 'note', 'Songs', visible().length)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
@@ -2596,7 +2745,7 @@ async function downloadPinnedPlaylists() {
           const result = await NATIVE.downloadOnWifi({ url, name });
           if (!result?.path) break;
           S.offPaths[id] = { path: result.path, name, size };
-          await kv.set('offPaths', S.offPaths);
+          await kv.set('offPaths', S.offPaths);refreshOffline();
         } else {
           const response = await fetch(url);
           if (!response.ok) continue;
@@ -2610,7 +2759,7 @@ async function downloadPinnedPlaylists() {
         if (S.route === 'playlist') bgRender();
       } catch (e) { if (isQuotaError(e)) quotaWarning(); if (NATIVE || isQuotaError(e)) break; }
     }
-  } finally { downloading = false; }
+  } finally { downloading = false; refreshOffline(); }
 }
 async function downloadSongs(ids, label) {
   if (downloading) return toast('Already downloading…');
@@ -2914,6 +3063,10 @@ VIEWS.settings = () => {
    Player
    ===================================================================== */
 async function srcFor(t) {
+  if(t.kind==='ytmusic'){
+    const file=matchedFile(t);
+    return file&&isOff(file)?srcFor(file):'yt:'+t.vid;
+  }
   if (t.kind === 'yt') return 'yt:' + t.vid;
   if (t.kind === 'hadith' && !t.local) { if (!HD.wait.has(t.id) && t.id === P.queue[P.idx]) toast('Reading this hadith…'); try { await hdNarrate(t); } catch (e) { console.warn('hadith voice', e); toast('Couldn’t load the narrator voice. Check your connection and try again.'); return null; } }
   if (t.ext) {
@@ -3118,7 +3271,7 @@ function paintNow(t) {
     $('#ic-lyrics-label').textContent = label;
     $('#ic-lyrics').setAttribute('aria-label', label);
   }
-  $('#now-artist').href = isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.showId === barrett.SHOW ? '#/english' : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
+  $('#now-artist').href = t.kind==='ytmusic'?'#/search/'+encodeURIComponent(t.artist):isBook(t) ? '#/book/' + encodeURIComponent(bookKey(t)) : t.kind === 'yt' ? '#/feysal/' + t.albumKey : t.showId === barrett.SHOW ? '#/english' : t.kind === 'episode' ? '#/show/' + t.showId : t.kind === 'ayah' ? '#/quran/' + t.surah : t.kind === 'hadith' ? `#/hadith/${t.coll}/${t.book}` : '#/artist/' + encodeURIComponent(mainArtist(t.artist));
   $('#now-from').textContent = P.mode === 'flow' ? 'FOF Flow · ' + (FLOW_STYLES[P.seed] || FLOW_STYLES.mix) : P.context ? 'Playing from ' + P.context : '';
   ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', !!t.liked));
   document.title = `${t.title} · ${t.artist}`;
@@ -3346,6 +3499,7 @@ for (const el of engine.all) {
     const t = current(); const code = el.error?.code;
     const generation = trackLoad;
     if (P.progressTrack && t?.id !== P.progressTrack && !engine.ytOn) return;
+    if(engine.ytOn&&t?.kind==='ytmusic')return toast('This track requires YouTube Music.', ['Open',()=>openMusic(t)]);
     const interrupted = streamRecovery?.id === t?.id || !navigator.onLine || code === 2 || /network|connection|timed? out|offline|internet|expired|403|-100[159]/i.test(el.error?.message || '');
     if (interrupted && recoverStream(el)) return;
     // the iPhone's player can refuse a streamed song it would happily play once downloaded (missing file type,
@@ -3524,7 +3678,7 @@ addEventListener('resize', kickYt);
 
 function updateMediaSession(t) {
   kickYt();
-  if (NATIVE && t.kind !== 'yt') return nativeNowPlaying(t);
+  if (NATIVE && !engine.ytOn) return nativeNowPlaying(t);
   if (!('mediaSession' in navigator)) return;
   try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album || t.category || '', artwork: [{ src: artOf(t, 'full'), sizes: '1200x1200' }] }); } catch {}
   // a music app: the lock screen and Control Center show previous / next song. Registering the 10-second skips
@@ -3860,6 +4014,12 @@ function confirmSheet(title, body, okLabel, onOk, danger = true) {
 }
 
 function trackMenu(e, id, { player = false } = {}) {
+  if(T(id)?.kind==='ytmusic'){
+    const track=T(id),file=matchedFile(track);
+    return menu(e,[['Play next',()=>insertNext([id])],['Add to queue',()=>addQueue([id])],
+      ['Open in YouTube Music',()=>openMusic(track)],
+      file?[isOff(file)?'Saved offline':'Download settings',()=>go(isOff(file)?'downloads':'offline')]:['Streaming only · Import audio',()=>go('import')]]);
+  }
   const t = T(id); if (!t) return;
   menu(e, [
     ...(player ? [['Sleep timer…', () => setTimeout(() => sleepMenu(e), 50)], [`Speed · ${engine.rate || 1}×`, () => cycleSpeed()], null] : []),
@@ -3935,8 +4095,16 @@ async function setFlowFeedback(t, value) {
 
 async function like(id) {
   const t = T(id); if (!t) return;
+  if(t.kind==='ytmusic'){
+    const file=matchedFile(t);
+    if(!file)return toast('Streaming only. Import the audio for offline playback.', ['Open YouTube Music',()=>openMusic(t)]);
+    if(!file.liked)await like(file.id);else requestOffline(file.id);
+    t.liked=true;render();return;
+  }
   t.liked = !t.liked; t.likedAt = t.liked ? Date.now() : 0;
   await saveTrack(t);
+  if(t.liked)requestOffline(id);
+  refreshOffline();
   $$(`.like-btn[data-id="${id}"]`).forEach(b => b.classList.toggle('on', t.liked));
   if (current()?.id === id) ['#p-like', '#now-like'].forEach(s => $(s).classList.toggle('on', t.liked));
   toast(t.liked ? 'Added to Liked Songs' : 'Removed from Liked Songs');
@@ -4041,6 +4209,11 @@ function editSheet(id) {
 }
 async function removeLocal(id) {
   S.tracks.delete(id); S.ver++; S.indexDirty = true;
+  if(NATIVE&&S.offPaths?.[id]){
+    const {name}=S.offPaths[id];delete S.offPaths[id];
+    await NATIVE.removeFile({name}).catch(()=>{});
+    await kv.set('offPaths',S.offPaths);refreshOffline();
+  }
   await Promise.all(['tracks', 'audio', 'art', 'thumbs', 'lyrics'].map(s => db.del(s, id)));
   tell({ k: 'gone', id });
   for (const m of [S.art, S.thumbs]) { const u = m.get(id); if (u?.startsWith('blob:')) URL.revokeObjectURL(u); m.delete(id); }
@@ -4210,14 +4383,20 @@ function autoOffline() { return oneTab('offline', autoOfflineNow); }
 const isOff = t => t.local || !!(NATIVE && S.offPaths?.[t.id]);
 const songExt = t => ((t.file || '').match(/\.(mp3|m4a|aac|flac|wav|ogg|opus|aiff?)$/i)?.[1] || 'mp3').toLowerCase();
 /** Drops phone copies the system cleared to free space, so they're saved again. */
-async function checkOffPaths() {
+async function checkOffPaths(){
+ if(checkPromise)return checkPromise;
+ if(Date.now()-lastCheck<300000)return;
+ checkPromise=validatePaths().finally(()=>{lastCheck=Date.now();checkPromise=null});
+ return checkPromise;
+}
+async function validatePaths() {
   if (!NATIVE || !S.offPaths) return;
   let gone = 0;
   for (const [id, v] of Object.entries(S.offPaths)) {
     const r = await NATIVE.hasFile({ name: v.name }).catch(() => null);
     if (r && !r.path) { delete S.offPaths[id]; gone++; } else if (r?.path && r.path !== v.path) v.path = r.path;
   }
-  if (gone) kv.set('offPaths', S.offPaths);
+  await kv.set('offPaths', S.offPaths);
 }
 async function autoOfflineNow(manual = false) {
   if (!(IN_APP || IS_IOS) || !S.user || !navigator.onLine || downloading || S.settings.autoOffline === false) return;
@@ -4227,36 +4406,53 @@ async function autoOfflineNow(manual = false) {
   try {
     await checkOffPaths();
     const all = [...S.tracks.values()].filter(t => t.cloud && !t.ext);
+    const owner=S.user?.id;if(!owner)return;
     const ranked = all.slice().sort((a, b) => (b.plays || 0) - (a.plays || 0) || (b.addedAt || 0) - (a.addedAt || 0));
     const top = o.top < 0 ? ranked : o.top ? ranked.filter(t => t.plays > 0).slice(0, o.top) : [];
     const upnext = o.upnext ? P.queue.slice(P.idx + 1, P.idx + 11).map(id => T(id)).filter(t => t && t.cloud) : [];
     // audiobooks you're in the middle of: the chapter you're on and the next three
     const bk = o.books ? [...books().keys()].flatMap(k => { const sp = bookSpot(k); return sp?.started && !sp.finished ? bookChapters(k).slice(sp.i, sp.i + 4).filter(t => t.cloud) : []; }) : [];
-    const want = [...new Set([...upnext, ...bk, ...(o.liked ? all.filter(t => t.liked) : []), ...top])].filter(t => !isOff(t));
+    const files=musicSnapshot&&o.liked?fileIndex():null;
+    const syncedLikes=files?musicSnapshot.liked.map(t=>matchedFile(t,files)).filter(t=>t?.cloud):[];
+    const want = [...new Set([...syncedLikes,...(o.liked ? all.filter(t => t.liked) : []), ...upnext, ...bk, ...top])].filter(t => !isOff(t));
     const cap = o.limitGB ? o.limitGB * 1e9 : Infinity;
     let used = all.filter(isOff).reduce((x, t) => x + (t.size || (t.duration || 200) * 24000), 0);
     let n = 0, fails = 0, i = 0;
+    const started=new Set();
+    const valid=()=>owner===S.user?.id&&!S.signingOut&&S.settings.autoOffline!==false;
+    const take=()=>{
+      while(urgentSongs.size){
+        const id=urgentSongs.values().next().value;urgentSongs.delete(id);
+        const t=S.tracks.get(id);
+        if(t?.cloud&&!t.ext&&(o.top<0||(o.liked&&t.liked)))return t;
+      }
+      return want[i++];
+    };
     const one = async t => {
-      const sz = t.size || (t.duration || 200) * 24000; if (used + sz > cap) return false;
+      const sz = t.size || (t.duration || 200) * 24000; if (used + sz > cap) return true;
       if (!navigator.onLine || (o.wifiOnly && !onWifi()) || S.settings.autoOffline === false) return false;
+      if(!valid())return false;
+      used+=sz;let saved=false;
       try {
-        const u = await cloud.fileUrl('audio/' + t.id, t.store === 'r2' || cloud.r2On()); if (!u) return true;
+        const u = await cloud.fileUrl('audio/' + t.id, t.store === 'r2' || cloud.r2On()); if (!u||!valid()) return false;
         if (NATIVE) {
           const name = 'song-' + t.id + '.' + songExt(t);
-          const x = await NATIVE.download({ url: u, name }); if (!x?.path) return true;
-          S.offPaths[t.id] = { path: x.path, name, size: sz }; if (++n % 10 === 0) kv.set('offPaths', S.offPaths);
+          const x = await NATIVE[o.wifiOnly?'downloadOnWifi':'download']({url:u,name}); if(!x?.path||!valid()||!S.tracks.has(t.id))return false;
+          S.offPaths[t.id] = { path: x.path, name, size: sz }; n++; await kv.set('offPaths', S.offPaths);
         } else {
-          const b = await (await fetch(u)).blob(); if (!b.size) return true;
+          const res=await fetch(u);
+          if(!res.ok||/text|json/i.test(res.headers.get('content-type')||''))throw Error('Audio unavailable');
+          const b=await res.blob();if(!b.size||!valid())return false;
           await db.put('audio', t.id, b); t.local = true; t.downloaded = true; t.autoSaved = true; await saveTrack(t, { sync: false }); n++;
         }
-        used += sz; fails = 0; return true;
-      } catch (e) { if (isQuotaError(e)) return false; return ++fails < 5; }
+        saved=true;if(n===1||n%10===0)refreshOffline();fails = 0; return true;
+      } catch (e) { if (isQuotaError(e)) return false; return ++fails < 5; }finally{if(!saved)used-=sz}
     };
     // three at a time; stops at the space limit, when Wi-Fi drops, or after repeated failures (phone full)
-    await Promise.all([0, 1, 2].map(async () => { while (i < want.length) { const t = want[i++]; if (current()?.id === t.id && !NATIVE) continue; if (!(await one(t))) { i = want.length; break; } } }));
+    await Promise.all([0, 1, 2].map(async () => { while(valid()&&fails<5){const t=take();if(!t)break;if(started.has(t.id)||isOff(t)||!S.tracks.has(t.id))continue;started.add(t.id);if(!await one(t))break;} }));
     if (NATIVE) kv.set('offPaths', S.offPaths);
     if (manual) toast(n ? `${count(n)} saved to this phone` : want.length ? 'Couldn’t save more right now' : 'Everything you chose is already on this phone');
-  } finally { downloading = false; }
+  } finally { downloading = false; refreshOffline(); }
   if (o.podcasts) await podAutoSave().catch(() => {});
   await offlineQuran(o).catch(e => console.warn('quran offline', e));
 }
@@ -4419,6 +4615,7 @@ document.addEventListener('click', async e => {
       case 'sound-tools': return menu(e,[['Equalizer',eqSheet],['Playback speed · '+(P.speed||1)+'×',()=>setTimeout(()=>menu(e,SPEEDS.map(rate=>[rate+'×',()=>{P.speed=rate;engine.setRate(rate);toast(rate+'×');}])),30)],['Sleep timer',()=>setTimeout(()=>sleepMenu(e),30)],['Save queue as playlist',()=>newPlaylist([...new Set(P.queue.slice(Math.max(0,P.idx)))])],['Song radio',()=>current()&&radio(current().id)]]);
       case 'fm-pins':return editPhonePins();
       case 'fm-retry':return fillPhoneCatalog();
+      case 'ym-refresh': return downloadMusic(true);
       case 'mac-menu': return macMenu();
       case 'open-now': return openNow();
       case 'close-now': return closeNow();
@@ -4508,7 +4705,7 @@ document.addEventListener('click', async e => {
       case 'az': return azJump(id);
       case 'album-sort': S.settings.albumSort = id; await saveSettings(); return render();
       case 'sort-col': { const k = a.dataset.sort; if (S.settings.songSort === k) S.settings.songDir *= -1; else { S.settings.songSort = k; S.settings.songDir = ['title', 'artist', 'album'].includes(k) ? 1 : -1; } await saveSettings(); return render(); }
-      case 'toggle-setting': S.settings[a.dataset.key] = !S.settings[a.dataset.key]; if (a.dataset.key === 'hdDaily') setTimeout(() => hdScheduleDaily(true), 0); a.classList.toggle('on', S.settings[a.dataset.key]); S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); await saveSettings(); if (['hideExplicit'].includes(a.dataset.key)) { S.ver++; S.indexDirty = true; render(); } if (a.dataset.key === 'askUnsure') { renderBadge(); render(); } return;
+      case 'toggle-setting': S.settings[a.dataset.key] = !S.settings[a.dataset.key]; if(a.dataset.key==='autoOffline')requestOffline(); if (a.dataset.key === 'hdDaily') setTimeout(() => hdScheduleDaily(true), 0); a.classList.toggle('on', S.settings[a.dataset.key]); S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); await saveSettings(); if (['hideExplicit'].includes(a.dataset.key)) { S.ver++; S.indexDirty = true; render(); } if (a.dataset.key === 'askUnsure') { renderBadge(); render(); } return;
       case 'set': S.settings[a.dataset.key] = a.dataset.val; S.settingsAt = Date.now(); kv.set('settingsAt', S.settingsAt); await saveSettings(); return render();
       case 'back': return history.length > 1 ? history.back() : go('home');
       case 'clear-searches': S.searches = []; S.recentHits = []; kv.set('searches', []); kv.set('recentHits', []); return render();
@@ -4558,7 +4755,7 @@ document.addEventListener('click', async e => {
           const tryIt = () => a.dataset.action === 'sign-in' ? cloud.signIn(email, pass) : null;
           if (a.dataset.action === 'sign-in') { try { await tryIt(); } catch (e1) { if (!net(e1)) throw e1; toast('Connecting…'); await new Promise(r => setTimeout(r, 3000)); await tryIt(); } }
           else { const live = await cloud.signUp(email, pass); if (!live) { a.disabled = false; return toast('Check your email to confirm your account, then sign in here'); } }
-          S.user = await cloud.user(); await syncDown(); render();
+          S.user = await cloud.user(); void downloadMusic(); await syncDown(); render();
           const localOnly = [...S.tracks.values()].filter(t => t.local && !t.cloud).length;
           toast(localOnly ? 'Signed in · uploading your songs' : 'Signed in');
         } catch (err) { a.disabled = false; toast(friendlyError(err, 'Couldn’t sign in. Try again.')); }
@@ -4572,7 +4769,7 @@ document.addEventListener('click', async e => {
           await authRecovery;
           unpairMac(); await cloud.signOut();
           await kv.set('authBackup', null);
-          S.user = null;
+          clearMusic(); S.user = null;
           authNoticeShown = false;
           missingCloudTracks.clear();
           render();
@@ -4635,6 +4832,9 @@ document.addEventListener('input', e => {
       S.param = q; const pos = Math.min(e.target.selectionStart, q.length); render();
       const i = $('#search-input'); if (i) { i.focus(); i.setSelectionRange(pos, pos); }
     }, 90);
+  } else if(id==='ym-filter'){
+    clearTimeout(searchT);const v=e.target.value;
+    searchT=setTimeout(()=>{if(!$('#ym-filter'))return;S.musicQuery=v;render();const f=$('#ym-filter');if(f){f.focus({preventScroll:true});f.setSelectionRange(v.length,v.length)}},120);
   } else if (id === 'ml-filter') {
     clearTimeout(searchT);const v=e.target.value;
     searchT=setTimeout(()=>{if(S.route!=='library')return;S.libraryQuery=v;render();const f=$('#ml-filter');if(f){f.focus({preventScroll:true});f.setSelectionRange(v.length,v.length);}},120);
@@ -7545,7 +7745,7 @@ const ACT2 = {
   'off-set': a => setOff(a.dataset.id, !offSet()[a.dataset.id]),
   'off-pick': a => setOff(a.dataset.id, +a.dataset.v),
   'off-now': () => { toast('Saving to this phone…'); return autoOfflineNow(true).then(() => { S.offUseAt = 0; render(); }); },
-  'off-clear': async () => { const ids = [...S.tracks.values()].filter(t => t.autoSaved && t.local).map(t => t.id); const paths = Object.entries(S.offPaths || {}); if (!ids.length && !paths.length) return toast('Nothing saved on its own'); S.settings.autoOffline = false; await saveSettings(); for (const [, v] of paths) await NATIVE?.removeFile({ name: v.name }).catch(() => {}); S.offPaths = {}; await kv.set('offPaths', {}); if (ids.length) await removeDownloads(ids); else toast(`Removed ${count(paths.length)} from this phone. They still stream.`); S.offUseAt = 0; render(); },
+  'off-clear': async () => { const ids = [...S.tracks.values()].filter(t => t.autoSaved && t.local).map(t => t.id); const paths = Object.entries(S.offPaths || {}); if (!ids.length && !paths.length) return toast('Nothing saved on its own'); S.settings.autoOffline = false; await saveSettings(); for (const [, v] of paths) await NATIVE?.removeFile({ name: v.name }).catch(() => {}); S.offPaths = {}; await kv.set('offPaths', {});refreshOffline(); if (ids.length) await removeDownloads(ids); else toast(`Removed ${count(paths.length)} from this phone. They still stream.`); S.offUseAt = 0; render(); },
   'drive-exit': () => go(S.driveFrom && S.driveFrom !== 'drive' ? S.driveFrom : 'home'),
   'drive-pod': () => drivePod(),
   'drive-quran': () => S.quranSpot ? qResume() : qPlay(1),

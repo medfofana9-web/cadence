@@ -3,6 +3,7 @@
   "appName": "FOF Music",
   "webDir": "www",
   "server": {
+    "errorPath": "index.html",
     "url": "https://medfofana9-web.github.io/cadence/",
     "allowNavigation": ["medfofana9-web.github.io"]
   },
