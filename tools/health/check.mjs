@@ -1,5 +1,6 @@
 // Fof Music health check (runs hourly in GitHub Actions, see .github/workflows/health.yml).
-// 1. Problem reports the app sent in the last few hours (supabase/reports.sql).
+// 1. Problem reports the app sent in the last few hours (supabase/reports.sql). Reports from the FOF Music
+//    Mac and iPhone app (platform fof-mac / fof-iphone) are filed in fof-music-desktop by its own health.yml.
 // 2. Opens the live app in a real browser and visits the main screens, watching for crashes and failed loads.
 // 3. Checks the catalogs are fresh and that sample lectures, reminders and recitations still play.
 // Writes problems.json: [{ title, body }]. The workflow turns each into a GitHub issue (or a comment on the open one).
@@ -22,7 +23,7 @@ try {
   const r = await fetch(`${SB}/rest/v1/app_reports?select=*&created_at=gt.${since}&order=created_at.desc&limit=500`, { headers: { apikey: KEY, Authorization: 'Bearer ' + KEY } });
   if (!r.ok) throw new Error(`reports ${r.status} ${(await r.text()).slice(0, 200)}`);
   const by = new Map();
-  for (const x of await r.json()) { if (x.kind === 'test') continue; const g = by.get(x.sig) || { ...x, n: 0, where: new Set(), versions: new Set() }; g.n++; g.where.add(x.platform); g.versions.add(x.version.slice(0, 8)); by.set(x.sig, g); }
+  for (const x of await r.json()) { if (x.kind === 'test' || String(x.platform).startsWith('fof-')) continue; /* FOF Music files its own */ const g = by.get(x.sig) || { ...x, n: 0, where: new Set(), versions: new Set() }; g.n++; g.where.add(x.platform); g.versions.add(x.version.slice(0, 8)); by.set(x.sig, g); }
   for (const g of by.values()) add(`[report] ${g.message}`, [`**Seen ${g.n}× in the last ${HOURS} h** on ${[...g.where].join(', ')} · versions ${[...g.versions].join(', ')}`,
     `Kind: ${g.kind} · screen: \`${g.route || '-'}\` · online: ${g.online} · signed in: ${g.signed_in}`, g.detail ? '```\n' + g.detail + '\n```' : '', `Signature: \`${g.sig}\``].filter(Boolean).join('\n\n'));
 } catch (e) { add('[health] Problem reports could not be read', String(e.message || e)); }
