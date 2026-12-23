@@ -1,4 +1,5 @@
-import {parseMusicLibrary} from './lib/music-sync.js';
+import { mergeTrackLike, replaceViewPreservingInput } from './lib/library-recovery.js';
+import {parseMusicLibrary,recoverMirrorHearts} from './lib/music-sync.js';
 import {weekly} from './lib/weekly.js';
 import { appleLink, videoLink, musicHandoff } from './lib/catalog.js';
 import * as prayers from './lib/prayers.js';
@@ -610,8 +611,9 @@ async function pullLibrary() {
       for (const r of rows) {
         const local = T(r.id);
         if (r.deleted) { if (local) { await removeLocal(r.id); changed = true; } continue; }
-        const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloudPublishedAt: local?.cloudPublishedAt, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
+        const merged = { ...mergeTrackLike(local, r.data), local: !!local?.local, downloaded: !!local?.downloaded, cloudPublishedAt: local?.cloudPublishedAt, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
         if (!merged.edited && !merged.reviewed && merged.category === 'Music') merged.title = meta.stripClipRange(merged.title) || merged.title;
+        if (local && Number(local.likeUpdatedAt || 0) > Number(r.data.likeUpdatedAt || 0)) cloud.saveTrack(merged).catch(syncFailed);
         if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { if(S.lastSync&&isSong(merged)&&(!local||merged.liked&&!local.liked))urgentSongs.add(r.id); S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
       }
       const needArt = rows.filter(r => !r.deleted && !S.art.has(r.id)).map(r => r.id);
@@ -628,7 +630,8 @@ async function pullLibrary() {
       for (const t of S.tracks.values()) {
         if (t.local && t.cloud && !inCloud.has(t.id) && !uploadingTracks.has(t.id) && !(t.cloudPublishedAt >= started)) missingCloudTracks.add(t.id);
       }
-      if (rows.length >= 20) for (const t of [...S.tracks.values()]) if (t.cloud && !t.local && !inCloud.has(t.id) && Date.now() - (t.addedAt || 0) > 600000) { await removeLocal(t.id); changed = true; }
+      // Absence in one paginated cloud response is not a deletion. Retain the local metadata;
+      // explicit server tombstones remain the only deletion signal.
       if (changed) { S.ver++; S.indexDirty = true; bgRender(); }
     }
     const pls = await cloud.pullPlaylists();
@@ -845,7 +848,7 @@ function render() {
   const virtualRowsChanged = Object.keys(S.vlists).length > 0 && lastListVersion !== S.ver;
   if (!nav && html === lastHTML && !virtualRowsChanged) { gridRest = null; S.lists = keepLists; S.vlists = keepV; markPlaying(); paintTime(); return; }
   lastHTML = html; lastPage = page; lastListVersion = S.ver;
-  view.innerHTML = html;
+  replaceViewPreservingInput(view, html);
   document.querySelectorAll('body > .az-bar').forEach(x => x.remove()); { const az = view.querySelector('.az-bar'); if (az) document.body.appendChild(az); } // the A–Z bar stays put while the page scrolls
   if (!S.freshNav) $('#main').scrollTop = y;
   afterRender();
@@ -2030,17 +2033,15 @@ async function downloadMusic(manual=false){
   const next=parseMusicLibrary(JSON.parse(await data.text()));
   if(!active())return;
   const hearts=new Set(await kv.get('musicLikes:'+owner,[]));
+  const remembered=await kv.get('musicHeartRows:'+owner,{});
   if(!active())return;
-  for(const t of next.all){
-    t.youtubeLiked=!!t.liked;
-    if(hearts.has(t.id)){
-      t.phoneLiked=true;
-      if(!t.liked){t.liked=true;next.liked.unshift(t)}
-    }
-  }
-  musicSnapshot=next;
+  for(const t of musicSnapshot?.all||[])if(hearts.has(t.id))remembered[t.id]=t;
+  musicSnapshot=recoverMirrorHearts(next,hearts,remembered);
+  for(const t of musicSnapshot.all)if(hearts.has(t.id))remembered[t.id]=t;
+  await kv.set('musicHeartRows:'+owner,remembered);
+  if(!active())return;
   requestOffline();
-  for(const t of next.all)S.ext.set(t.id,t);
+  for(const t of musicSnapshot.all)S.ext.set(t.id,t);
   if(manual)toast('YouTube Music refreshed');
  }catch{if(active())musicError='Could not refresh YouTube Music.';}
  finally{if(active()){
@@ -2062,7 +2063,7 @@ function streamShelf(){
 }
 function musicResults(q){
  if(!musicSnapshot||q.trim().length<2)return '';
- const matches=allowedMusic(musicSnapshot.all).filter(t=>fold(t.title+' '+t.artist+' '+t.album).includes(fold(q))).slice(0,15);
+ const matches=allowedMusic(musicSnapshot.all).filter(t=>fold(t.title+' '+t.artist+' '+t.album).includes(fold(q)));
  return matches.length?`<div class="fm-block"><h2>YouTube Music</h2>${trackRows(matches,{context:'YouTube Music',clean:true,header:false,cols:[]})}</div>`:'';
 }
 function streamView(){
@@ -2845,7 +2846,8 @@ async function downloadSongs(ids, label) {
   for (const t of ts) {
     try {
       const u = await cloud.fileUrl('audio/' + t.id, t.store === 'r2'); if (!u) continue;
-      const b = await (await fetch(u)).blob(); if (!b.size) continue;
+      const response = await fetch(u); if (!response.ok) continue;
+      const b = await response.blob(); if (!b.size || /text\/|json|html/i.test(b.type)) continue;
       await db.put('audio', t.id, b); t.local = true; t.downloaded = true; await saveTrack(t, { sync: false }); n++;
       if (n % 5 === 0) toast(`Downloaded ${n} of ${ts.length}…`);
     } catch (e) { if (isQuotaError(e)) { quotaWarning(); break; } }
@@ -3136,10 +3138,10 @@ VIEWS.settings = () => {
 /* =====================================================================
    Player
    ===================================================================== */
-async function srcFor(t) {
+async function srcFor(t, onlineOnly = false) {
   if(t.kind==='ytmusic'){
     const file=matchedFile(t);
-    return file&&isOff(file)?srcFor(file):'yt:'+t.vid;
+    return !onlineOnly&&file&&isOff(file)?srcFor(file):'yt:'+t.vid;
   }
   if (t.kind === 'yt') return 'yt:' + t.vid;
   if (t.kind === 'hadith' && !t.local) { if (!HD.wait.has(t.id) && t.id === P.queue[P.idx]) toast('Reading this hadith…'); try { await hdNarrate(t); } catch (e) { console.warn('hadith voice', e); toast('Couldn’t load the narrator voice. Check your connection and try again.'); return null; } }
@@ -3148,6 +3150,7 @@ async function srcFor(t) {
     if (t.local) { const b = await db.get('audio', t.id); if (b) { if (!P.objUrls.has(t.id)) P.objUrls.set(t.id, URL.createObjectURL(b)); return P.objUrls.get(t.id); } }
     return (NATIVE ? t.url : t.url?.replace(/^http:/, 'https:')) || null;
   }
+  if (onlineOnly) return t.cloud && S.user && navigator.onLine ? cloud.fileUrl('audio/' + t.id, t.store === 'r2' || cloud.r2On(), {refresh:true}).catch(()=>null) : null;
   if (NATIVE && S.offPaths?.[t.id]?.path) return S.offPaths[t.id].path; // saved on this phone for offline
   if (window.fofDesktop && S.deskPaths?.[t.id] && !t.local && await window.fofDesktop.exists(S.deskPaths[t.id]).catch(() => false)) return 'fofile://local' + S.deskPaths[t.id].split('/').map(encodeURIComponent).join('/'); // the file on this Mac
   if (!t.local && P.prefetchId === t.id && P.objUrls.has(t.id)) return P.objUrls.get(t.id); // downloaded ahead while the last song played
@@ -3183,7 +3186,22 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   if (t.kind === 'episode' || t.category === 'Talks & Lectures') { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 0) { P.resumeAt = pr.t; P.resumeId = t.id; } }
   paintNow(t);
   try { const pr = engine.load(src, { gainDb: gainFor(t), autoplay, start: NATIVE && P.resumeId === id ? P.resumeAt : 0 }); if (NATIVE && !engine.ytOn) natMark(engine.i, t.id); await pr; }
-  catch (e) { if (e.name === 'NotAllowedError') { updatePlayIcons(); } else if (e.name !== 'AbortError') console.warn(e); }
+  catch (e) {
+    if (generation !== trackLoad || current()?.id !== id || e.name === 'AbortError') return false;
+    if (e.name === 'NotAllowedError') {
+      updatePlayIcons(); if (!quiet) toast('Tap Play to start this song.'); return false;
+    }
+    // A stale URL or bad local copy must not falsely report success. Retry exactly this recording
+    // from its authorized online source and leave the existing file untouched.
+    const fallback = navigator.onLine ? await srcFor(t,true) : null;
+    if (generation !== trackLoad || current()?.id !== id) return false;
+    if (!fallback) { if (!quiet) toast('Could not play this song. Try again when connected.'); return false; }
+    try {
+      const retry=engine.load(fallback,{gainDb:gainFor(t),autoplay});
+      if (NATIVE && !engine.ytOn) natMark(engine.i,t.id);
+      await retry;
+    } catch { if(generation===trackLoad&&!quiet) toast('Could not play this song. Try again.'); return false; }
+  }
   if (generation !== trackLoad || current()?.id !== id) return false;
   if (autoplay) P.played.push(t.id);
   startListen(t.id);
@@ -3212,7 +3230,7 @@ async function playList(ids, start = 0, { shuffle = false, context = '', ctxRout
   const pending = loadTrack(P.queue[P.idx]);
   const generation = trackLoad;
   const ok = await pending;
-  if (!ok && generation === trackLoad) { const k = P.queue.findIndex((id, i) => i > start && (T(id)?.local || (S.user && T(id)?.cloud))); if (k > 0) { P.idx = k; loadTrack(P.queue[k]); } }
+  // An explicit selection stays on that song if it fails; never silently play a different one.
   return ok&&generation===trackLoad;
 }
 function recordCtx(route, title) {
@@ -4215,6 +4233,19 @@ async function setFlowFeedback(t, value) {
   toast({ more: 'Flow will play more like this', less: 'Flow will play less like this', block: 'Removed from future Flow mixes', clear: 'Flow preference cleared' }[value]);
 }
 
+let musicHeartWrite=Promise.resolve();
+function rememberMusicHeart(owner,t,liked){
+ const row={...t},id=t.id;
+ const write=musicHeartWrite.catch(()=>{}).then(async()=>{
+  const ids=new Set(await kv.get('musicLikes:'+owner,[]));
+  const rows=await kv.get('musicHeartRows:'+owner,{});
+  if(liked){ids.add(id);rows[id]=row;}
+  else{ids.delete(id);delete rows[id];}
+  await Promise.all([kv.set('musicLikes:'+owner,[...ids]),kv.set('musicHeartRows:'+owner,rows)]);
+ });
+ musicHeartWrite=write;
+ return write;
+}
 async function like(id) {
   const t = T(id); if (!t) return;
   if(t.kind==='ytmusic'){
@@ -4223,14 +4254,15 @@ async function like(id) {
     if(t.phoneLiked&&!t.youtubeLiked){
       t.phoneLiked=false;t.liked=false;
       musicSnapshot.liked=musicSnapshot.liked.filter(x=>x.id!==id);
-      await kv.set('musicLikes:'+S.user.id,musicSnapshot.all.filter(x=>x.phoneLiked).map(x=>x.id));
+      await rememberMusicHeart(S.user.id,t,false);
       if(current()===t)paintNow(t);
       render();return toast('Removed from phone Likes. Saved files are unchanged.');
     }
     if(!t.phoneLiked){
       t.phoneLiked=true;t.liked=true;
-      if(!musicSnapshot.liked.includes(t))musicSnapshot.liked.unshift(t);
-      await kv.set('musicLikes:'+S.user.id,musicSnapshot.all.filter(x=>x.phoneLiked).map(x=>x.id));
+      if(!musicSnapshot.liked.some(x=>x.id===id))musicSnapshot.liked.unshift(t);
+      if(!musicSnapshot.songs.some(x=>x.id===id))musicSnapshot.songs.unshift(t);
+      await rememberMusicHeart(S.user.id,t,true);
       if(current()===t)paintNow(t);
       render();
     }
@@ -4238,8 +4270,9 @@ async function like(id) {
     if(!file.liked)await like(file.id);else requestOffline(file.id);
     t.liked=true;render();return;
   }
-  t.liked = !t.liked; t.likedAt = t.liked ? Date.now() : 0;
-  await saveTrack(t);
+  t.liked = !t.liked; t.likeUpdatedAt = Date.now(); t.likedAt = t.liked ? t.likeUpdatedAt : 0;
+  await saveTrack(t, {sync:false});
+  if (S.user && t.cloud) cloud.saveTrack({...t}).catch(syncFailed);
   if(t.liked){requestOffline(id);keepPhoneFile(t)}
   refreshOffline();
   $$(`.like-btn[data-id="${id}"]`).forEach(b => b.classList.toggle('on', t.liked));
@@ -4871,7 +4904,7 @@ document.addEventListener('click', async e => {
         return;
       }
       case 'discover-retry': refreshDiscover(); return;
-      case 'clear-q': go('search'); return;
+      case 'clear-q': { clearTimeout(searchT); const f=$('#search-input'); if(f) f.value=''; S.param=''; history.replaceState(null,'','#/search'); render(); $('#search-input')?.focus(); return; }
       case 'apply-update': return applyUpdate({ manual: true });
       case 'check-update': { await checkVersion(); if (!$('#update-bar').classList.contains('show')) toast('You’re on the newest version'); return; }
       case 'refix-all': return refixAll();
