@@ -1,4 +1,4 @@
-import { mergeTrackLike, replaceViewPreservingInput } from './lib/library-recovery.js';
+import { mergeTrackLike, replaceViewPreservingInput, exactRecordingFile, isRecordingId } from './lib/library-recovery.js';
 import {parseMusicLibrary,recoverMirrorHearts} from './lib/music-sync.js';
 import {weekly} from './lib/weekly.js';
 import { appleLink, videoLink, musicHandoff } from './lib/catalog.js';
@@ -2032,6 +2032,7 @@ async function downloadMusic(manual=false){
   }
   const next=parseMusicLibrary(JSON.parse(await data.text()));
   if(!active())return;
+  if(next.skipped){musicError='A library section was unavailable. Existing library data has not been replaced.';return;}
   const hearts=new Set(await kv.get('musicLikes:'+owner,[]));
   const remembered=await kv.get('musicHeartRows:'+owner,{});
   if(!active())return;
@@ -2174,22 +2175,18 @@ VIEWS.downloads=()=>{
  ${ts.length?`<button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play">${icon('play')}</button>`:''}</div>
  ${ts.length?trackRows(ts,{key:k,context:'Offline playlist',header:false,clean:true,cols:[]}):'<p class="ym-help">Add audio files to your personal library and keep FOF Music open on Wi-Fi to save them here.</p>'}</div>`;
 };
-function fileKey(t){
- const title=fold(t.title),artist=fold(t.artist);
- return title&&artist&&artist!=='unknown artist'?JSON.stringify([title,artist]):null;
-}
+// Only an explicitly attached recording can stand in for a provider video ID.
 function fileIndex(){
  const map=new Map();
  for(const x of visible()){
-   const key=fileKey(x);if(!key||!isSong(x))continue;
+   const key=x.recordingVid;if(!isRecordingId(key)||!isSong(x))continue;
    if(!map.has(key))map.set(key,[]);
    map.get(key).push(x);
  }
  return map;
 }
 function matchedFile(t,index=fileIndex()){
- const matches=(index.get(fileKey(t))||[]).filter(x=>!t.duration||!x.duration||Math.abs(x.duration-t.duration)<=3);
- return matches.length===1?matches[0]:null;
+ return exactRecordingFile(t,index.get(t?.vid)||[]);
 }
 function openMusic(t){window.open('https://music.youtube.com/watch?v='+t.vid,'_blank','noopener')}
 
@@ -2520,7 +2517,8 @@ async function importFiles(files, { retry = false, background = false, recording
   if (IMP.running) { toast('Still importing. Wait for it to finish first.'); return; }
   if (S.route !== 'import' && !background) go('import');
   if (!retry) Object.assign(IMP, { jobs: [], found: 0, added: 0, skipped: 0, failed: 0, maybeDup: 0 });
-  const jobs = audio.map(f => ({ recording, key: uid(), file: f, name: f.name.replace(/\.[^.]+$/, ''), status: 'Waiting', state: 'wait' }));
+  const recordingOwner = S.user?.id, recordingGeneration = authGeneration;
+  const jobs = audio.map(f => ({ recording, recordingOwner, recordingGeneration, key: uid(), file: f, name: f.name.replace(/\.[^.]+$/, ''), status: 'Waiting', state: 'wait' }));
   if (retry) { IMP.failed -= jobs.length; IMP.jobs = IMP.jobs.filter(j => j.state !== 'error'); } else IMP.found = jobs.length;
   IMP.jobs.unshift(...jobs); IMP.cancel = false; IMP.running = true;
   if (S.route === 'import') render(); else if (background) toast(`Adding ${count(jobs.length)} from your folder…`);
@@ -2560,22 +2558,26 @@ function skipImport(j, track) {
   return 'skip';
 }
 let importWrite = Promise.resolve();
-function saveImportedTrack(t, legacyId, f, artBlob) {
+function saveImportedTrack(t, legacyId, f, artBlob, valid = () => true) {
   const save = async () => {
+    if (!valid()) throw Error('account changed');
     const tracks = new Map(await db.all('tracks'));
+    if (!valid()) throw Error('account changed');
     for (const [id, track] of S.tracks) if (!tracks.has(id)) tracks.set(id, track);
     const key = meta.dupKey(t);
     const ignored = S.dupIgnore.includes(key);
     let possible;
     for (const other of tracks.values()) {
-      if (other.id === t.id || other.hash === t.hash || other.id === legacyId ||
-          (!ignored && sameRecording(t, other))) return other;
-      if (!ignored && !possible && other.category === t.category && meta.dupKey(other) === key &&
-          t.duration > 0 && other.duration > 0 && Math.abs(t.duration - other.duration) <= 3) possible = other;
+      if (other.id === t.id || other.hash === t.hash || other.id === legacyId) return other;
+      // Equal metadata is a review candidate, not proof that two audio files are identical.
+      if (!ignored && !possible && (sameRecording(t, other) ||
+          (other.category === t.category && meta.dupKey(other) === key &&
+          t.duration > 0 && other.duration > 0 && Math.abs(t.duration - other.duration) <= 3))) possible = other;
     }
     if (possible) t.maybeDupOf = possible.id;
     await db.put('audio', t.id, f);
     await setArt(t, artBlob);
+    if (!valid()) throw Error('account changed');
     try { await saveTrack(t, { sync: false }); }
     catch (e) {
       if (T(t.id) === t) S.tracks.delete(t.id);
@@ -2587,15 +2589,33 @@ function saveImportedTrack(t, legacyId, f, artBlob) {
   importWrite = task.catch(() => {});
   return task;
 }
+async function linkRecordingFile(t, recording, valid) {
+  if (!valid() || !isRecordingId(recording?.vid)) return false;
+  if (t.recordingVid && t.recordingVid !== recording.vid) {
+    toast('This file is linked to a different recording. No existing link was changed.');
+    return false;
+  }
+  if (!t.recordingVid) {
+    t.recordingVid = recording.vid;
+    await saveTrack(t, { sync: false });
+    if (!valid()) return false;
+    if (S.user && t.cloud && !missingCloudTracks.has(t.id)) cloud.saveTrack(t).catch(e => syncFailed(e));
+  }
+  return valid();
+}
 async function importOne(j) {
+  const valid=()=>!j.recording || (!S.signingOut && j.recordingOwner===S.user?.id && j.recordingGeneration===authGeneration);
+  if (!valid()) throw Error('account changed');
   const f = j.file;
   j.status = 'Reading'; updateImportRow(j);
   if (f.size < 20000) throw new Error('empty');
   const [hash, legacyId] = await Promise.all([meta.fingerprint(f), meta.trackId(f)]);
+  if (!valid()) throw Error('account changed');
   const exact = T(hash) || T(legacyId) || [...S.tracks.values()].find(t => t.hash === hash);
   if (exact){
-    if(j.recording&&isSong(exact)){
-      if(!exact.liked)await like(exact.id);
+    if(j.recording&&isSong(exact)&&await linkRecordingFile(exact,j.recording,valid)){
+      if(!exact.liked&&valid())await like(exact.id);
+      if(!valid())throw Error('account changed');
       if(exact.local)keepPhoneFile(exact,f);
       else requestOffline(exact.id);
     }
@@ -2624,6 +2644,7 @@ async function importOne(j) {
   if(j.recording){
     const {title,artist,album,explicit}=j.recording;
     Object.assign(t,{title,artist,album,explicit,liked:true,likedAt:Date.now(),edited:true});
+    if(isRecordingId(j.recording.vid))t.recordingVid=j.recording.vid;
   }else if (S.settings.autoFix && t.category === 'Music' && (!reliable || !artBlob)) {
     j.status = 'Identifying'; updateImportRow(j);
     const found = await within(findSong({ title: t.title, artist: t.artist }, { blob: f, duration: t.duration }), 30000, null);
@@ -2636,9 +2657,10 @@ async function importOne(j) {
   if (!artBlob) { artBlob = await meta.makeCover(t.title, t.artist, t.category); t.designedCover = true; t.coverFor = coverKey(t); markDrawn(t); }
   t.category = meta.categorize(t);
   if(j.recording)t.category='Music';
-  const existing = await saveImportedTrack(t, legacyId, f, artBlob);
+  const existing = await saveImportedTrack(t, legacyId, f, artBlob, valid);
+  if (!valid()) throw Error('account changed');
   if (existing){
-    if(j.recording&&!existing.liked)await like(existing.id);
+    if(j.recording&&await linkRecordingFile(existing,j.recording,valid)&&valid()&&!existing.liked)await like(existing.id);
     return skipImport(j, existing);
   }
   keepPhoneFile(t,f);

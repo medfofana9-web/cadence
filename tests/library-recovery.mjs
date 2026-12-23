@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mergeTrackLike } from '../lib/library-recovery.js';
+import { mergeTrackLike, exactRecordingFile } from '../lib/library-recovery.js';
 import { parseMusicLibrary, recoverMirrorHearts } from '../lib/music-sync.js';
 const a={id:'AAAAAAAAAAA',title:'Same'},b={id:'BBBBBBBBBBB',title:'Same'};
 const library=parseMusicLibrary({v:1,at:1,tracks:[a,b],songs:[a.id],liked:[b.id]});
@@ -13,3 +13,15 @@ assert.equal(recovered.liked[0].title,'Missing recording');
 assert.equal(recovered.songs.length,2);
 assert.equal(recoverMirrorHearts(first,new Set(),{}).liked.length,0);
 console.log('library recovery passed');
+
+// Legacy same-title/artist/duration files are candidates, not verified playback sources.
+const legacy={title:'Same',artist:'Artist',duration:300};
+const recordingA={...legacy,vid:'AAAAAAAAAAA'}, recordingB={...legacy,vid:'BBBBBBBBBBB'};
+const linked={...legacy,recordingVid:recordingA.vid};
+assert.equal(exactRecordingFile(recordingA,[legacy]),null);
+assert.equal(exactRecordingFile(recordingA,[legacy,linked]),linked);
+assert.equal(exactRecordingFile(recordingB,[linked]),null);
+assert.equal(exactRecordingFile(recordingA,[linked,{...linked}]),null);
+assert.equal(exactRecordingFile(recordingA,[{...linked,duration:350}]),null);
+assert.equal(exactRecordingFile(null,[linked]),null);
+console.log('Exact recording checks passed');
