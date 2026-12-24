@@ -217,6 +217,8 @@ function applySettings() {
 }
 let quotaShown = 0;
 function quotaWarning() { if (Date.now() - quotaShown < 10000) return; quotaShown = Date.now(); toast('This device is out of space for FOF Music. Remove some songs or free up storage.'); }
+// Songs saved in the background on the web stop while room is left, so the library, playlists and sync can still be saved
+async function webRoom(size) { const s = await storageInfo(); return !s?.quota || s.used + size < s.quota - Math.min(1e9, Math.max(s.quota * 0.1, 100e6)); }
 let syncWarned = 0;
 // Plain-English versions of the errors that can reach the screen
 function friendlyError(err, fallback = 'Something went wrong. Try again.') {
@@ -233,6 +235,7 @@ function friendlyError(err, fallback = 'Something went wrong. Try again.') {
 let syncRetryT, netBlipAt = 0;
 function syncFailed(e) {
   console.warn('sync', e); clearTimeout(syncRetryT);
+  if (isQuotaError(e)) return quotaWarning(); // the device is full: saying "will sync later" would not be true
   // "Failed to fetch" while the device says it's online is nearly always the network still waking up (Mac out of sleep,
   // phone back from the background): try again in 15 s and only warn if that fails too.
   if (navigator.onLine && /failed to fetch|load failed|networkerror|network connection was lost/i.test(String(e?.message || e)) && Date.now() - netBlipAt > 5 * 60000) { netBlipAt = Date.now(); syncRetryT = setTimeout(() => { if (S.user) syncDown(); }, 15000); return; }
@@ -2821,6 +2824,7 @@ async function downloadPinnedPlaylists() {
           S.offPaths[id] = { path: result.path, name, size };
           await kv.set('offPaths', S.offPaths);refreshOffline();
         } else {
+          if (!await webRoom(size)) break;
           const response = await fetch(url);
           if (!response.ok) continue;
           const audio = await response.blob();
@@ -4577,6 +4581,7 @@ async function autoOfflineNow(manual = false) {
           const x = await NATIVE[o.wifiOnly?'downloadOnWifi':'download']({url:u,name}); if(!x?.path||!valid()||!S.tracks.has(t.id))return false;
           S.offPaths[t.id] = { path: x.path, name, size: sz }; n++; await kv.set('offPaths', S.offPaths);
         } else {
+          if(!await webRoom(sz))return false;
           const res=await fetch(u);
           if(!res.ok||/text|json/i.test(res.headers.get('content-type')||''))throw Error('Audio unavailable');
           const b=await res.blob();if(!b.size||!valid())return false;
@@ -4916,7 +4921,7 @@ document.addEventListener('click', async e => {
         } catch { toast('Couldn’t sign out. Try again.'); }
         finally { S.signingOut = false; }
         return;
-      case 'sync': return toast(await syncDown() ? 'Library synced' : 'Couldn’t sync');
+      case 'sync': { const ok = await syncDown(); if (ok || Date.now() - quotaShown > 3000) toast(ok ? 'Library synced' : 'Couldn’t sync'); return; }
     }
     return;
   }
