@@ -393,11 +393,13 @@ async function pullLight() {
 let pushT;
 function queueStatePush(now) {
   if (!S.user) return;
+  const owner=S.user.id,generation=authGeneration;
   clearTimeout(pushT);
   P.pushedAt = Date.now();
   pushT = setTimeout(() => {
+    if (S.signingOut || S.user?.id!==owner || authGeneration!==generation) return;
     const { volume, ...settings } = S.settings;
-    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, flowFeedback: S.flowFeedback, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], hadith: S.hadithSpot || null, hadithSaved: S.hadithSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
+    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, flowFeedback: S.flowFeedback, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], hadith: S.hadithSpot || null, hadithSaved: S.hadithSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() },owner).then(() => { if(S.user?.id===owner&&authGeneration===generation) S.lastSync = Date.now(); }).catch(e => syncFailed(e));
   }, now ? 0 : 4000);
 }
 
@@ -458,8 +460,7 @@ async function boot() {
   window.addEventListener('hashchange', route);
   route();
   S.bootDone = true;
-  removeAllReadings().catch(e => console.warn('readings', e));
-  setTimeout(() => { if (S.lastSync) cleanNarrationLeftovers().catch(e => console.warn('clean', e)); else setTimeout(() => cleanNarrationLeftovers().catch(() => {}), 90000); }, 20000);
+  // Existing audio, narration and playlists remain intact; no startup cleanup deletes files.
   warmThumbs();
   updateModes();
   backfillArt();
@@ -527,9 +528,21 @@ function seekWhenReady(t) { const el = engine.el; const go_ = () => { try { el.c
 
 /** Signs back in from the saved backup (after the Mac slept, the connection dropped, or the browser lost its copy). */
 let authRecovery, authClient, authNoticeShown = false, authGeneration = 0;
-function useCloudSession(session) {
-  if (S.signingOut || !session?.user) return;
+let libraryAccountConflict = false;
+async function useCloudSession(session) {
+  if (S.signingOut || !session?.user) return false;
+  const generation=authGeneration, owner=session.user.id;
+  const acceptance=await cloud.acceptLibrarySession(owner);
+  if (S.signingOut || generation!==authGeneration || acceptance==='changed') return false;
+  if (acceptance==='different') {
+    authGeneration++;
+    clearTimeout(pushT); clearMusic(); S.user=null; missingCloudTracks.clear();
+    const firstConflict=!libraryAccountConflict;libraryAccountConflict=true;render();
+    if(firstConflict)toast('This device library belongs to another account. Use a separate browser profile or sign back into the original account.');
+    return false;
+  }
   const was = S.user?.id;
+  libraryAccountConflict=false;
   S.user = session.user; void downloadMusic();
   authNoticeShown = false;
   if (session.refresh_token) kv.set('authBackup', { refresh_token: session.refresh_token }).catch(console.warn);
@@ -538,6 +551,7 @@ function useCloudSession(session) {
     syncDown().then(() => setTimeout(autoUpload, 5000));
     renderSyncView();
   }
+  return true;
 }
 function recoverCloudSession() {
   if (S.signingOut || !navigator.onLine || !authClient) return;
@@ -548,14 +562,14 @@ async function recoverCloudSessionNow(c) {
   try {
     const { data, error } = await c.auth.getSession();
     if (S.signingOut) return;
-    if (data.session) return useCloudSession(data.session);
+    if (data.session) return await useCloudSession(data.session);
     if (error && error.name !== 'AuthSessionMissingError' && error.status !== 400 && error.status !== 401) return;
     const backup = await kv.get('authBackup', null);
     if (S.signingOut) return;
     if (backup?.refresh_token) {
       const result = await c.auth.refreshSession({ refresh_token: backup.refresh_token });
       if (S.signingOut) return;
-      if (result.data.session) return useCloudSession(result.data.session);
+      if (result.data.session) return await useCloudSession(result.data.session);
       const code = result.error?.code;
       // Network failures leave the cached identity and refresh token available for the next attempt.
       if (!['refresh_token_not_found', 'refresh_token_already_used', 'session_not_found', 'session_expired', 'user_not_found'].includes(code)) return;
@@ -582,7 +596,7 @@ async function initCloud() {
           // Supabase holds its auth lock while notifying listeners.
           if (session) {
             const generation = authGeneration;
-            setTimeout(() => { if (generation === authGeneration) useCloudSession(session); }, 0);
+            setTimeout(() => { if (generation === authGeneration) void useCloudSession(session).catch(syncFailed); }, 0);
           }
           else if (ev === 'SIGNED_OUT') setTimeout(recoverCloudSession, 0);
         });
@@ -2043,31 +2057,45 @@ async function downloadMusic(manual=false){
  if(musicOwner!==owner){clearMusic();musicOwner=owner;}
  if(musicBusy||(!manual&&Date.now()-musicLast<120000))return;
  musicBusy=true;musicError='';musicLast=Date.now();
- const seq=++musicRequest,active=()=>seq===musicRequest&&S.user?.id===owner;
+ const seq=++musicRequest,active=()=>seq===musicRequest&&S.user?.id===owner&&!S.signingOut;
  try{
-  const c=await cloud.sb();if(!active())return;
-  const {data,error}=await c.storage.from('music').download(owner+'/sync/youtube.json');
+  const c=await cloud.sb();if(!active()||(await cloud.user())?.id!==owner)return;
+  const {data,error}=await c.storage.from('music').download(owner+'/sync/youtube.json').catch(error=>({error}));
   if(!active())return;
-  if(error){
-   if(/not found|does not exist/i.test(error.message)||Number(error.statusCode)===404){
-    clearMusic();musicOwner=owner;musicLast=Date.now();if(manual)toast('No Mac sync found yet.');render();return;
-   }
-   throw error;
+  let next,raw,complete=false;
+  if(!error){
+   try { raw=JSON.parse(await data.text()); next=parseMusicLibrary(raw); complete=!next.skipped; }
+   catch{musicError='Library data is unavailable or invalid.';}
   }
-  const next=parseMusicLibrary(JSON.parse(await data.text()));
   if(!active())return;
-  if(next.skipped){musicError='A library section was unavailable. Existing library data has not been replaced.';return;}
-  const hearts=new Set(await kv.get('musicLikes:'+owner,[]));
-  const remembered=await kv.get('musicHeartRows:'+owner,{});
-  if(!active())return;
-  for(const t of musicSnapshot?.all||[])if(hearts.has(t.id))remembered[t.id]=t;
-  musicSnapshot=recoverMirrorHearts(next,hearts,remembered);
-  for(const t of musicSnapshot.all)if(hearts.has(t.id))remembered[t.id]=t;
-  await kv.set('musicHeartRows:'+owner,remembered);
+  if(complete&&!next.all.length){
+   const cached=await kv.get('musicMirror:'+owner,null);
+   if(!active())return;
+   if(musicSnapshot?.all.length||cached?.tracks?.length)complete=false;
+  }
+  if(!complete){
+   musicError='A complete Mac library is unavailable. Existing metadata and saved hearts are preserved.';
+   // A missing object or incomplete response cannot revoke previous likes.
+   if(musicSnapshot)return;
+   try{const cached=await kv.get('musicMirror:'+owner,null);if(cached)next=parseMusicLibrary(cached);}catch{}
+   if(!next || next.skipped)next=parseMusicLibrary({v:1,at:0,tracks:[],songs:[],liked:[]});
+  }
+  const task=musicHeartWrite.catch(()=>{}).then(async()=>{
+   if(!active())return;
+   const hearts=new Set(await kv.get('musicLikes:'+owner,[]));
+   const remembered=await kv.get('musicHeartRows:'+owner,{});
+   if(!active())return;
+   for(const t of musicSnapshot?.all||[])if(hearts.has(t.id))remembered[t.id]=t;
+   musicSnapshot=recoverMirrorHearts(next,hearts,remembered);
+   for(const t of musicSnapshot.all)if(hearts.has(t.id))remembered[t.id]=t;
+   if(complete)await kv.set('musicMirror:'+owner,raw);
+   await kv.set('musicHeartRows:'+owner,remembered);
+  });
+  musicHeartWrite=task;await task;
   if(!active())return;
   requestOffline();
   for(const t of musicSnapshot.all)S.ext.set(t.id,t);
-  if(manual)toast('YouTube Music refreshed');
+  if(manual)toast(complete?'YouTube Music refreshed':'Saved hearts kept; Mac library unavailable');
  }catch{if(active())musicError='Could not refresh YouTube Music.';}
  finally{if(active()){
   musicBusy=false;
@@ -2689,7 +2717,7 @@ async function importOne(j) {
   }
   keepPhoneFile(t,f);
   j.trackId = t.id;
-  if (t.narrator) await replaceOlderReading(t);
+  // A newly imported narration must not delete any previous recording.
   Object.assign(j, { title: t.title, artist: t.artist, art: artOf(t) });
   if (S.user) {
     j.status = 'Uploading'; updateImportRow(j);
@@ -2698,53 +2726,8 @@ async function importOne(j) {
   j.state = 'done'; j.status = needsReview(t) ? 'Added · check track details' : t.maybeDupOf ? 'Added · possible duplicate' : S.user ? 'Added · in your cloud' : 'Added'; updateImportRow(j);
   return t.maybeDupOf ? 'maybe' : 'ok';
 }
-/* A chapter read again in the new narrator voice replaces the older reading of the same chapter, everywhere. */
-const BOOK_ALIAS = { 'full page fax print': 'animals in the quran tell their stories', 'full page photo print': 'the early muslim women', 'stories of the prophets': 'stories of the prophets for young readers' };
-const readBook = a => { const k = fold(String(a || '')).replace(/[^a-z0-9]+/g, ' ').trim(); return BOOK_ALIAS[k] || k; };
-const chKey = t => fold(String(t || '')).replace(/\.mp3$/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
-async function forgetTrack(id) {
-  const t = T(id); if (!t) return;
-  await removeLocal(id);
-  for (const p of S.playlists.values()) if (p.tracks.includes(id)) { p.tracks = p.tracks.filter(x => x !== id); savePlaylist(p); }
-  if (S.user && t.cloud) cloud.deleteTrack(id).catch(syncFailed);
-}
-async function replaceOlderReading(t) {
-  const b = readBook(t.album), c = chKey(t.title);
-  for (const x of [...S.tracks.values()]) if (x.id !== t.id && x.category === 'Audiobooks' && readBook(x.album) === b && chKey(x.title) === c) await forgetTrack(x.id);
-}
-/** One time: take out the half-finished narration files the Mac picked up as songs, and give the Animals book its real name. */
+// Retain existing narrations and their playlist memberships; only explicit deletion can remove them.
 const liveQueue = () => (S.bookQueue || []).filter(b => b.status !== 'removed');
-/** One time (Med, Dec 2026): the Islamic books and their AI-narrated audiobooks are replaced by Muslim Central's lectures. */
-const ISLAMIC_BOOK = /prophet|qur.?an|hadith|companions|muslim women|messenger|salman|nuh.s voyage|full page (fax|photo) print/i;
-async function removeIslamicBooks() {
-  if (!S.user || await kv.get('islamBooksRemoved1', false)) return removeAllReadings();
-  const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks' && ISLAMIC_BOOK.test(t.album || ''));
-  for (const t of gone) await forgetTrack(t.id);
-  let q = 0; for (const b of S.bookQueue || []) if (ISLAMIC_BOOK.test((b.name || '') + ' ' + (b.file || '')) && b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
-  if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
-  await kv.set('islamBooksRemoved1', true); if (gone.length || q) { S.ver++; render(); }
-  await removeAllReadings();
-}
-/** One time (Med, Dec 2026): the other narrated books (The Alchemist and the rest) come out too. */
-async function removeAllReadings() {
-  // readingsRemoved2 (Dec 2026): also runs when the iPhone isn't signed in, and right at startup, so no device keeps the old books
-  if (await kv.get('readingsRemoved2', false)) return;
-  const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks');
-  for (const t of gone) await forgetTrack(t.id);
-  let q = 0; for (const b of S.bookQueue || []) if (b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
-  if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
-  await kv.set('readingsRemoved1', true); await kv.set('readingsRemoved2', true); if (gone.length || q) { S.ver++; render(); }
-}
-async function cleanNarrationLeftovers() {
-  if (!S.user) return;
-  if (await kv.get('narrationClean2', false)) return removeIslamicBooks();
-  const junk = [...S.tracks.values()].filter(t => /\.mp3\.wav$/i.test(t.file || '') || /\.mp3\.wav$/i.test(t.original?.file || ''));
-  for (const t of junk) await forgetTrack(t.id);
-  const NAMES = { 'animals in the quran tell their stories': ['Animals in the Quran Tell Their Stories', 'Ahmad Bahjat'], 'the early muslim women': ['The Early Muslim Women', 'Abdel-Hamid Eliwa'] };
-  for (const t of S.tracks.values()) { const nm = NAMES[readBook(t.album)]; if (nm && t.album !== nm[0]) { Object.assign(t, { album: nm[0], artist: nm[1], albumArtist: nm[1] }); await saveTrack(t); } }
-  await kv.set('narrationClean2', true); if (junk.length) { S.ver++; render(); }
-  await removeIslamicBooks();
-}
 const uploadingTracks = new Map();
 function uploadTrack(t, audioBlob, artBlob) {
   if (uploadingTracks.has(t.id)) return uploadingTracks.get(t.id);
@@ -3160,7 +3143,7 @@ VIEWS.settings = () => {
       <div class="set-row"><div class="lbl"><b>Storage on this device</b><span id="storage-used">${count(local)} saved here</span></div>${S.user ? '<button class="btn ghost" data-action="clear-device">Remove downloads</button>' : ''}</div></div>`; },
     account: () => {
       if (!cloud.cloudConfigured()) return `<div class="settings-group"><div class="set-row"><div class="lbl"><b>Cloud library isn’t connected yet</b><span>Your music is saved in this browser on this device only. Once the cloud is connected, you can sign in here and play your library on every device.</span></div></div></div>`;
-      if (!S.user) return `<div class="settings-group"><div class="set-row block"><div class="lbl"><b>Sign in</b><span>Use the same login on every device to get the same library, playlists and likes. Each person’s library is private to them.</span></div>
+      if (!S.user) return `<div class="settings-group"><div class="set-row block"><div class="lbl"><b>Sign in</b><span>${libraryAccountConflict ? 'This profile is linked to a different account. Your existing local library has been preserved. ' : ''}Use the same login on every device for your library. This browser profile keeps one account’s library; use a separate profile for another account.</span></div>
         <form class="auth" data-action="noop"><input class="input" id="auth-email" type="email" placeholder="Email" autocomplete="email" required><input class="input" id="auth-pass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" required minlength="6">
         <div class="row-actions"><button class="btn primary" data-action="sign-in">Sign in</button><button class="btn" data-action="sign-up">Create account</button></div></form></div></div>`;
       const localOnly = [...S.tracks.values()].filter(t => t.local && !t.cloud).length;
@@ -4983,7 +4966,9 @@ document.addEventListener('click', async e => {
           const tryIt = () => a.dataset.action === 'sign-in' ? cloud.signIn(email, pass) : null;
           if (a.dataset.action === 'sign-in') { try { await tryIt(); } catch (e1) { if (!net(e1)) throw e1; toast('Connecting…'); await new Promise(r => setTimeout(r, 3000)); await tryIt(); } }
           else { const live = await cloud.signUp(email, pass); if (!live) { a.disabled = false; return toast('Check your email to confirm your account, then sign in here'); } }
-          S.user = await cloud.user(); void downloadMusic(); await syncDown(); render();
+          const {data: {session}} = await (await cloud.sb()).auth.getSession();
+          if (!await useCloudSession(session)) { a.disabled=false; return; }
+          await syncDown(); render();
           const localOnly = [...S.tracks.values()].filter(t => t.local && !t.cloud).length;
           toast(localOnly ? 'Signed in · uploading your songs' : 'Signed in');
         } catch (err) { a.disabled = false; toast(friendlyError(err, 'Couldn’t sign in. Try again.')); }
@@ -4992,13 +4977,13 @@ document.addEventListener('click', async e => {
       case 'sign-out':
         if (S.signingOut) return;
         S.signingOut = true;
-        authGeneration++;
+        authGeneration++; clearTimeout(pushT);
         try {
           await authRecovery;
           unpairMac(); await cloud.signOut();
           await kv.set('authBackup', null);
           clearMusic(); S.user = null;
-          authNoticeShown = false;
+          authNoticeShown = false; libraryAccountConflict=false;
           missingCloudTracks.clear();
           render();
         } catch { toast('Couldn’t sign out. Try again.'); }
@@ -7907,8 +7892,7 @@ async function offlineQuran(o) {
   S.qOff = S.qOff || await kv.get('qOff', {});
   const seen = [];
   if (o.quran) for (const id of S.history) { const m = /^(qur|qs):(.+):(\d+)$/.exec(id); if (!m) continue; const t = S.ext.get(id); const n = t?.surah || (m[1] === 'qs' ? +m[3] : 0); if (!n || seen.some(x => x.n === n)) continue; seen.push({ n, rid: m[2] }); if (seen.length >= 3) break; }
-  const keys = new Set(seen.map(x => x.rid + ':' + x.n));
-  for (const [k, v] of Object.entries(S.qOff)) if (!keys.has(k)) { for (const [id, path] of Object.entries(v.files || {})) { await NATIVE.removeFile({ name: path.split('/').pop() }).catch(() => {}); const t = S.ext.get(id); if (t?.path === path) delete t.path; } delete S.qOff[k]; }
+  // The recent-surah policy controls what is added, not which existing offline files survive.
   await kv.set('qOff', S.qOff);
   for (const { n, rid } of seen) {
     const k = rid + ':' + n; if (S.qOff[k]?.done) continue;

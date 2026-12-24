@@ -80,3 +80,52 @@ console.log('Non-destructive tombstone and account-write checks passed');
  assert.equal(calls[1][2].updated_at,'2026-01-01T00:00:00Z');
 }
 console.log('Newer cloud hearts preserved on write');
+
+// An authenticated account cannot inherit a different browser profile's library.
+const {libraryOwnerAllows}=await import('../lib/library-recovery.js');
+assert.equal(libraryOwnerAllows('owner-A','owner-A'),true);
+assert.equal(libraryOwnerAllows('owner-A','owner-B'),false);
+assert.equal(libraryOwnerAllows(null,'owner-A'),false);
+assert.equal(libraryOwnerAllows(null,null),false);
+const unavailable=parseMusicLibrary({v:1,at:0,tracks:[],songs:[],liked:[]});
+const heartsOnly=recoverMirrorHearts(unavailable,new Set(['ym-'+b.id]),{'ym-BBBBBBBBBBB':{id:'ym-'+b.id,vid:b.id,title:'Saved heart',duration:202,explicit:true}});
+assert.equal(heartsOnly.all.length,1);
+assert.equal(heartsOnly.liked[0].duration,202);
+assert.equal(heartsOnly.liked[0].explicit,true);
+assert.equal(heartsOnly.liked[0].youtubeLiked,false);
+assert.equal(heartsOnly.liked[0].phoneLiked,true);
+const partial=parseMusicLibrary({v:1,at:1,tracks:[a],songs:[a.id],liked:[b.id]});
+assert.ok(partial.skipped>0);
+const {readFile}=await import('node:fs/promises');
+const app=await readFile(new URL('../app.js',import.meta.url),'utf8');
+assert.doesNotMatch(app,/removeAllReadings\(|cleanNarrationLeftovers\(|replaceOlderReading\(|removeIslamicBooks\(/);
+assert.match(app,/acceptLibrarySession\(owner\)/);
+assert.ok(/if\s*\(!await useCloudSession\(session\)\)/.test(app),'sign-in must go through the owner guard');
+assert.ok(app.includes("'musicMirror:'+owner"),'cache must be account-bound');
+console.log('Profile binding, missing-mirror hearts and non-pruning checks passed');
+
+// Exercise the real write-once binding against a minimal IndexedDB transaction
+// double. This contains synthetic identifiers, never account/library data.
+const stored=new Map([['unrelated',['keep']]]);
+let writes=0;
+globalThis.indexedDB={open(){
+ const request={result:{transaction(store,mode){
+   assert.equal(store,'kv');assert.equal(mode,'readwrite');
+   const tx={objectStore(){return {
+    get(key){const req={result:stored.get(key)};queueMicrotask(()=>{req.onsuccess();tx.oncomplete();});return req;},
+    put(value,key){writes++;stored.set(key,value);}
+   };}};
+   return tx;
+ }}};
+ queueMicrotask(()=>request.onsuccess());
+ return request;
+}};
+const {claimLibraryOwner}=await import('../lib/store.js');
+assert.equal(await claimLibraryOwner('owner-A'),true);
+assert.equal(await claimLibraryOwner('owner-A'),true);
+assert.equal(await claimLibraryOwner('owner-B'),false);
+assert.equal(await claimLibraryOwner(''),false);
+assert.equal(stored.get('libraryOwner'),'owner-A');
+assert.deepEqual(stored.get('unrelated'),['keep']);
+assert.equal(writes,1);
+console.log('One-time profile binding preserves unrelated local records');
