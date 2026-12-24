@@ -1,4 +1,5 @@
-import {parseMusicLibrary} from './lib/music-sync.js';
+import { mergeTrackLike, replaceViewPreservingInput, exactRecordingFile, isRecordingId, preserveTombstonedLocal } from './lib/library-recovery.js';
+import {parseMusicLibrary,recoverMirrorHearts} from './lib/music-sync.js';
 import {weekly} from './lib/weekly.js';
 import { appleLink, videoLink, musicHandoff } from './lib/catalog.js';
 import * as prayers from './lib/prayers.js';
@@ -190,18 +191,20 @@ function listenToOtherTabs() {
 /** Runs background work (folder checks, uploads, identifying) in only one open tab at a time. */
 const oneTab = (name, fn) => navigator.locks ? navigator.locks.request('fof-' + name, { ifAvailable: true }, lock => lock ? fn() : null) : fn();
 async function saveTrack(t, { sync = true } = {}) {
+  const owner=S.user?.id, generation=authGeneration;
   if (t.ext) return saveExt(t);
   if(!S.tracks.has(t.id)&&t.cloud&&!t.local)requestOffline(t.id);
   S.tracks.set(t.id, t); S.indexDirty = true; S.ver++;
   try { await db.put('tracks', t.id, t); } catch (e) { if (isQuotaError(e)) quotaWarning(); throw e; }
   tell({ k: 'track', id: t.id });
-  if (sync && S.user && t.cloud && !missingCloudTracks.has(t.id)) cloud.saveTrack(t).catch(e => syncFailed(e));
+  if (sync && owner && S.user?.id===owner && generation===authGeneration && !S.signingOut && t.cloud && !t.remoteRemoved && !missingCloudTracks.has(t.id)) cloud.saveTrack(t,owner).catch(e => syncFailed(e));
 }
 async function savePlaylist(p) {
+  const owner=S.user?.id, generation=authGeneration;
   p.updatedAt = Date.now();
   S.playlists.set(p.id, p); S.indexDirty = true;
   await db.put('playlists', p.id, p);
-  if (S.user) cloud.savePlaylist(p).catch(e => syncFailed(e));
+  if (owner && S.user?.id===owner && generation===authGeneration && !S.signingOut && !p.remoteRemoved) cloud.savePlaylist(p,owner).catch(e => syncFailed(e));
   renderSidebar();
 }
 async function saveSettings() { await kv.set('settings', S.settings); applySettings(); queueStatePush(); }
@@ -390,11 +393,13 @@ async function pullLight() {
 let pushT;
 function queueStatePush(now) {
   if (!S.user) return;
+  const owner=S.user.id,generation=authGeneration;
   clearTimeout(pushT);
   P.pushedAt = Date.now();
   pushT = setTimeout(() => {
+    if (S.signingOut || S.user?.id!==owner || authGeneration!==generation) return;
     const { volume, ...settings } = S.settings;
-    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, flowFeedback: S.flowFeedback, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], hadith: S.hadithSpot || null, hadithSaved: S.hadithSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() }).then(() => { S.lastSync = Date.now(); }).catch(e => syncFailed(e));
+    cloud.pushState({ history: S.history.slice(0, 200), log: S.log.slice(-3000), ctxs: S.ctxs, searches: S.searches, settings, settingsAt: S.settingsAt || 0, dupIgnore: S.dupIgnore, channels: S.channels, fixes: S.fixes, flowFeedback: S.flowFeedback, pod: { subs: S.pod.subs, prog: S.pod.prog }, eps: Object.keys(S.pod.prog).slice(-150).map(id => S.ext.get(id)).filter(Boolean).map(({ path, local, ...e }) => e), quran: S.quranSpot || null, quranSaved: S.quranSaved || [], hadith: S.hadithSpot || null, hadithSaved: S.hadithSaved || [], want: (S.want || []).slice(0, 400), bookQueue: S.bookQueue || [], bookmarks: S.bookmarks || [], marks: S.marks || [], player: playerSnap() },owner).then(() => { if(S.user?.id===owner&&authGeneration===generation) S.lastSync = Date.now(); }).catch(e => syncFailed(e));
   }, now ? 0 : 4000);
 }
 
@@ -455,8 +460,7 @@ async function boot() {
   window.addEventListener('hashchange', route);
   route();
   S.bootDone = true;
-  removeAllReadings().catch(e => console.warn('readings', e));
-  setTimeout(() => { if (S.lastSync) cleanNarrationLeftovers().catch(e => console.warn('clean', e)); else setTimeout(() => cleanNarrationLeftovers().catch(() => {}), 90000); }, 20000);
+  // Existing audio, narration and playlists remain intact; no startup cleanup deletes files.
   warmThumbs();
   updateModes();
   backfillArt();
@@ -524,9 +528,21 @@ function seekWhenReady(t) { const el = engine.el; const go_ = () => { try { el.c
 
 /** Signs back in from the saved backup (after the Mac slept, the connection dropped, or the browser lost its copy). */
 let authRecovery, authClient, authNoticeShown = false, authGeneration = 0;
-function useCloudSession(session) {
-  if (S.signingOut || !session?.user) return;
+let libraryAccountConflict = false;
+async function useCloudSession(session) {
+  if (S.signingOut || !session?.user) return false;
+  const generation=authGeneration, owner=session.user.id;
+  const acceptance=await cloud.acceptLibrarySession(owner);
+  if (S.signingOut || generation!==authGeneration || acceptance==='changed') return false;
+  if (acceptance==='different') {
+    authGeneration++;
+    clearTimeout(pushT); clearMusic(); S.user=null; missingCloudTracks.clear();
+    const firstConflict=!libraryAccountConflict;libraryAccountConflict=true;render();
+    if(firstConflict)toast('This device library belongs to another account. Use a separate browser profile or sign back into the original account.');
+    return false;
+  }
   const was = S.user?.id;
+  libraryAccountConflict=false;
   S.user = session.user; void downloadMusic();
   authNoticeShown = false;
   if (session.refresh_token) kv.set('authBackup', { refresh_token: session.refresh_token }).catch(console.warn);
@@ -535,6 +551,7 @@ function useCloudSession(session) {
     syncDown().then(() => setTimeout(autoUpload, 5000));
     renderSyncView();
   }
+  return true;
 }
 function recoverCloudSession() {
   if (S.signingOut || !navigator.onLine || !authClient) return;
@@ -545,14 +562,14 @@ async function recoverCloudSessionNow(c) {
   try {
     const { data, error } = await c.auth.getSession();
     if (S.signingOut) return;
-    if (data.session) return useCloudSession(data.session);
+    if (data.session) return await useCloudSession(data.session);
     if (error && error.name !== 'AuthSessionMissingError' && error.status !== 400 && error.status !== 401) return;
     const backup = await kv.get('authBackup', null);
     if (S.signingOut) return;
     if (backup?.refresh_token) {
       const result = await c.auth.refreshSession({ refresh_token: backup.refresh_token });
       if (S.signingOut) return;
-      if (result.data.session) return useCloudSession(result.data.session);
+      if (result.data.session) return await useCloudSession(result.data.session);
       const code = result.error?.code;
       // Network failures leave the cached identity and refresh token available for the next attempt.
       if (!['refresh_token_not_found', 'refresh_token_already_used', 'session_not_found', 'session_expired', 'user_not_found'].includes(code)) return;
@@ -579,7 +596,7 @@ async function initCloud() {
           // Supabase holds its auth lock while notifying listeners.
           if (session) {
             const generation = authGeneration;
-            setTimeout(() => { if (generation === authGeneration) useCloudSession(session); }, 0);
+            setTimeout(() => { if (generation === authGeneration) void useCloudSession(session).catch(syncFailed); }, 0);
           }
           else if (ev === 'SIGNED_OUT') setTimeout(recoverCloudSession, 0);
         });
@@ -601,20 +618,33 @@ function syncDown() {
   return librarySync;
 }
 async function pullLibrary() {
-  if (!S.user) return;
+  const owner=S.user?.id, generation=authGeneration;
+  if (!owner) return;
+  const valid=()=>!S.signingOut && S.user?.id===owner && generation===authGeneration;
   try {
     checkPulls++;
     renderSyncView();
     const started = Date.now();
     const rows = await cloud.pullTracks();
+    if (!valid()) return false;
     if (!rows) throw new Error('Sign in to sync your library');
     if (rows) {
       let changed = false;
       for (const r of rows) {
+        if (!valid()) return false;
         const local = T(r.id);
-        if (r.deleted) { if (local) { await removeLocal(r.id); changed = true; } continue; }
-        const merged = { ...r.data, local: !!local?.local, downloaded: !!local?.downloaded, cloudPublishedAt: local?.cloudPublishedAt, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
+        if (r.deleted) {
+          const kept=preserveTombstonedLocal(local);
+          if(kept && (!local.remoteRemoved || local.cloud)) {
+            await db.put('tracks',r.id,kept);
+            if (!valid()) return false;
+            S.tracks.set(r.id,kept); changed=true;
+          }
+          continue;
+        }
+        const merged = { ...mergeTrackLike(local?.remoteRemoved ? null : local, r.data), local: !!local?.local, downloaded: !!local?.downloaded, cloudPublishedAt: local?.cloudPublishedAt, cloud: true, plays: Math.max(local?.plays || 0, r.data.plays || 0), lastPlayed: Math.max(local?.lastPlayed || 0, r.data.lastPlayed || 0) };
         if (!merged.edited && !merged.reviewed && merged.category === 'Music') merged.title = meta.stripClipRange(merged.title) || merged.title;
+        if (local && !local.remoteRemoved && Number(local.likeUpdatedAt || 0) > Number(r.data.likeUpdatedAt || 0)) cloud.saveTrack(merged,owner).catch(syncFailed);
         if (!local || JSON.stringify(local) !== JSON.stringify(merged)) { if(S.lastSync&&isSong(merged)&&(!local||merged.liked&&!local.liked))urgentSongs.add(r.id); S.tracks.set(r.id, merged); await db.put('tracks', r.id, merged); changed = true; }
       }
       const needArt = rows.filter(r => !r.deleted && !S.art.has(r.id)).map(r => r.id);
@@ -625,34 +655,42 @@ async function pullLibrary() {
           cloud.fileUrls(needArt.filter(id => !isR2(id)).map(id => 'art/' + id)),
         ]).then(() => cacheCloudArt(needArt)).catch(e => console.warn('cloud artwork', e));
       }
-      // Anything this device got from the cloud that the cloud no longer has was removed on another device, so it goes here too
+      // A missing cloud row is a reconciliation candidate, not a deletion signal.
       const inCloud = new Set(rows.map(r => r.id));
       missingCloudTracks.clear();
       for (const t of S.tracks.values()) {
         if (t.local && t.cloud && !inCloud.has(t.id) && !uploadingTracks.has(t.id) && !(t.cloudPublishedAt >= started)) missingCloudTracks.add(t.id);
       }
-      if (rows.length >= 20) for (const t of [...S.tracks.values()]) if (t.cloud && !t.local && !inCloud.has(t.id) && Date.now() - (t.addedAt || 0) > 600000) { await removeLocal(t.id); changed = true; }
+      // Absence in one paginated cloud response is not a deletion. Retain the local metadata;
+      // Existing tombstones are also retained locally for explicit reconciliation, never restored automatically.
       if (changed) { S.ver++; S.indexDirty = true; bgRender(); }
     }
     const pls = await cloud.pullPlaylists();
+    if (!valid()) return false;
     if (pls) {
       for (const r of pls) {
-        if (r.deleted) { S.playlists.delete(r.id); await db.del('playlists', r.id); continue; }
+        if (!valid()) return false;
         const local = S.playlists.get(r.id);
-        if (!local || (r.data.updatedAt || 0) > (local.updatedAt || 0)) { S.playlists.set(r.id, r.data); await db.put('playlists', r.id, r.data); }
+        if (r.deleted) {
+          if(local && !local.remoteRemoved){const kept={...local,remoteRemoved:true};await db.put('playlists',r.id,kept);if(!valid())return false;S.playlists.set(r.id,kept);}
+          continue;
+        }
+        if (!local || local.remoteRemoved || (r.data.updatedAt || 0) > (local.updatedAt || 0)) { S.playlists.set(r.id, r.data); await db.put('playlists', r.id, r.data); }
         if (r.data.cover && !S.plCovers.has(r.id)) cachePlaylistCover(r.id);
       }
       renderSidebar();
     }
     const st = await cloud.pullState();
+    if (!valid()) return false;
     if (st?.data) mergeState(st.data);
     liveStart();
     const firstSync = !S.lastSync; S.lastSync = S.lastDown = Date.now();
     if (firstSync && window.fofDesktop) setTimeout(() => window.fofDesktop.scanNow(), 3000);
     queueStatePush();
     // songs added on this device before signing in go up to the cloud on their own
-    if ([...S.tracks.values()].some(t => t.local && !t.cloud) && !uploading) await uploadLocal({ quiet: true });
-    migrateToR2();
+    if ([...S.tracks.values()].some(t => t.local && !t.cloud && !t.remoteRemoved) && !uploading) await uploadLocal({ quiet: true });
+    if (!valid()) return false;
+    // Recovery must not migrate or remove original cloud audio files.
     setTimeout(pullIncoming, 4000);
     if (!artRepaired) { artRepaired = true; repairArt(); }
     checkLibraryFailed = false;
@@ -848,7 +886,7 @@ function render() {
   const virtualRowsChanged = Object.keys(S.vlists).length > 0 && lastListVersion !== S.ver;
   if (!nav && html === lastHTML && !virtualRowsChanged) { gridRest = null; S.lists = keepLists; S.vlists = keepV; markPlaying(); paintTime(); return; }
   lastHTML = html; lastPage = page; lastListVersion = S.ver;
-  view.innerHTML = html;
+  replaceViewPreservingInput(view, html);
   document.querySelectorAll('body > .az-bar').forEach(x => x.remove()); { const az = view.querySelector('.az-bar'); if (az) document.body.appendChild(az); } // the A–Z bar stays put while the page scrolls
   if (!S.freshNav) $('#main').scrollTop = y;
   afterRender();
@@ -1854,8 +1892,8 @@ VIEWS.imports = () => {
     ${active.length ? `<div class="import-list">${active.slice(0, 40).map(importRow).join('')}</div>` : ''}
     <div class="import-list">${recent.map(t => {
       const missing = missingCloudTracks.has(t.id);
-      const pending = (!t.cloud || missing) && t.local;
-      const status = uploadingTracks.has(t.id) ? 'Uploading…' : missing ? 'Cloud copy missing' : t.cloud ? 'Ready on other devices'
+      const pending = !t.remoteRemoved && (!t.cloud || missing) && t.local;
+      const status = t.remoteRemoved ? 'Kept locally · cloud removal needs review' : uploadingTracks.has(t.id) ? 'Uploading…' : missing ? 'Cloud copy missing' : t.cloud ? 'Ready on other devices'
         : t.uploadFailed ? 'Upload failed' : !S.user ? 'On this device · sign in to sync' : 'Waiting to upload';
       return `<div class="import-row"><div class="th"><img src="${artOf(t)}" alt=""></div>
         <div class="ellipsis"><div class="strong ellipsis">${esc(t.title)}</div><div class="muted ellipsis">${esc(t.artist)} · ${esc(ago(t.addedAt))}</div></div>
@@ -2019,32 +2057,45 @@ async function downloadMusic(manual=false){
  if(musicOwner!==owner){clearMusic();musicOwner=owner;}
  if(musicBusy||(!manual&&Date.now()-musicLast<120000))return;
  musicBusy=true;musicError='';musicLast=Date.now();
- const seq=++musicRequest,active=()=>seq===musicRequest&&S.user?.id===owner;
+ const seq=++musicRequest,active=()=>seq===musicRequest&&S.user?.id===owner&&!S.signingOut;
  try{
-  const c=await cloud.sb();if(!active())return;
-  const {data,error}=await c.storage.from('music').download(owner+'/sync/youtube.json');
+  const c=await cloud.sb();if(!active()||(await cloud.user())?.id!==owner)return;
+  const {data,error}=await c.storage.from('music').download(owner+'/sync/youtube.json').catch(error=>({error}));
   if(!active())return;
-  if(error){
-   if(/not found|does not exist/i.test(error.message)||Number(error.statusCode)===404){
-    clearMusic();musicOwner=owner;musicLast=Date.now();if(manual)toast('No Mac sync found yet.');render();return;
-   }
-   throw error;
+  let next,raw,complete=false;
+  if(!error){
+   try { raw=JSON.parse(await data.text()); next=parseMusicLibrary(raw); complete=!next.skipped; }
+   catch{musicError='Library data is unavailable or invalid.';}
   }
-  const next=parseMusicLibrary(JSON.parse(await data.text()));
   if(!active())return;
-  const hearts=new Set(await kv.get('musicLikes:'+owner,[]));
-  if(!active())return;
-  for(const t of next.all){
-    t.youtubeLiked=!!t.liked;
-    if(hearts.has(t.id)){
-      t.phoneLiked=true;
-      if(!t.liked){t.liked=true;next.liked.unshift(t)}
-    }
+  if(complete&&!next.all.length){
+   const cached=await kv.get('musicMirror:'+owner,null);
+   if(!active())return;
+   if(musicSnapshot?.all.length||cached?.tracks?.length)complete=false;
   }
-  musicSnapshot=next;
+  if(!complete){
+   musicError='A complete Mac library is unavailable. Existing metadata and saved hearts are preserved.';
+   // A missing object or incomplete response cannot revoke previous likes.
+   if(musicSnapshot)return;
+   try{const cached=await kv.get('musicMirror:'+owner,null);if(cached)next=parseMusicLibrary(cached);}catch{}
+   if(!next || next.skipped)next=parseMusicLibrary({v:1,at:0,tracks:[],songs:[],liked:[]});
+  }
+  const task=musicHeartWrite.catch(()=>{}).then(async()=>{
+   if(!active())return;
+   const hearts=new Set(await kv.get('musicLikes:'+owner,[]));
+   const remembered=await kv.get('musicHeartRows:'+owner,{});
+   if(!active())return;
+   for(const t of musicSnapshot?.all||[])if(hearts.has(t.id))remembered[t.id]=t;
+   musicSnapshot=recoverMirrorHearts(next,hearts,remembered);
+   for(const t of musicSnapshot.all)if(hearts.has(t.id))remembered[t.id]=t;
+   if(complete)await kv.set('musicMirror:'+owner,raw);
+   await kv.set('musicHeartRows:'+owner,remembered);
+  });
+  musicHeartWrite=task;await task;
+  if(!active())return;
   requestOffline();
-  for(const t of next.all)S.ext.set(t.id,t);
-  if(manual)toast('YouTube Music refreshed');
+  for(const t of musicSnapshot.all)S.ext.set(t.id,t);
+  if(manual)toast(complete?'YouTube Music refreshed':'Saved hearts kept; Mac library unavailable');
  }catch{if(active())musicError='Could not refresh YouTube Music.';}
  finally{if(active()){
   musicBusy=false;
@@ -2065,7 +2116,7 @@ function streamShelf(){
 }
 function musicResults(q){
  if(!musicSnapshot||q.trim().length<2)return '';
- const matches=allowedMusic(musicSnapshot.all).filter(t=>fold(t.title+' '+t.artist+' '+t.album).includes(fold(q))).slice(0,15);
+ const matches=allowedMusic(musicSnapshot.all).filter(t=>fold(t.title+' '+t.artist+' '+t.album).includes(fold(q)));
  return matches.length?`<div class="fm-block"><h2>YouTube Music</h2>${trackRows(matches,{context:'YouTube Music',clean:true,header:false,cols:[]})}</div>`:'';
 }
 function streamView(){
@@ -2176,22 +2227,18 @@ VIEWS.downloads=()=>{
  ${ts.length?`<button data-play-list="${k}" data-shuffle="1" aria-label="Shuffle">${icon('shuffle')}</button><button data-play-list="${k}" data-i="0" aria-label="Play">${icon('play')}</button>`:''}</div>
  ${ts.length?trackRows(ts,{key:k,context:'Offline playlist',header:false,clean:true,cols:[]}):'<p class="ym-help">Add audio files to your personal library and keep FOF Music open on Wi-Fi to save them here.</p>'}</div>`;
 };
-function fileKey(t){
- const title=fold(t.title),artist=fold(t.artist);
- return title&&artist&&artist!=='unknown artist'?JSON.stringify([title,artist]):null;
-}
+// Only an explicitly attached recording can stand in for a provider video ID.
 function fileIndex(){
  const map=new Map();
  for(const x of visible()){
-   const key=fileKey(x);if(!key||!isSong(x))continue;
+   const key=x.recordingVid;if(!isRecordingId(key)||!isSong(x))continue;
    if(!map.has(key))map.set(key,[]);
    map.get(key).push(x);
  }
  return map;
 }
 function matchedFile(t,index=fileIndex()){
- const matches=(index.get(fileKey(t))||[]).filter(x=>!t.duration||!x.duration||Math.abs(x.duration-t.duration)<=3);
- return matches.length===1?matches[0]:null;
+ return exactRecordingFile(t,index.get(t?.vid)||[]);
 }
 function openMusic(t){window.open('https://music.youtube.com/watch?v='+t.vid,'_blank','noopener')}
 
@@ -2522,7 +2569,8 @@ async function importFiles(files, { retry = false, background = false, recording
   if (IMP.running) { toast('Still importing. Wait for it to finish first.'); return; }
   if (S.route !== 'import' && !background) go('import');
   if (!retry) Object.assign(IMP, { jobs: [], found: 0, added: 0, skipped: 0, failed: 0, maybeDup: 0 });
-  const jobs = audio.map(f => ({ recording, key: uid(), file: f, name: f.name.replace(/\.[^.]+$/, ''), status: 'Waiting', state: 'wait' }));
+  const recordingOwner = S.user?.id, recordingGeneration = authGeneration;
+  const jobs = audio.map(f => ({ recording, recordingOwner, recordingGeneration, key: uid(), file: f, name: f.name.replace(/\.[^.]+$/, ''), status: 'Waiting', state: 'wait' }));
   if (retry) { IMP.failed -= jobs.length; IMP.jobs = IMP.jobs.filter(j => j.state !== 'error'); } else IMP.found = jobs.length;
   IMP.jobs.unshift(...jobs); IMP.cancel = false; IMP.running = true;
   if (S.route === 'import') render(); else if (background) toast(`Adding ${count(jobs.length)} from your folder…`);
@@ -2562,22 +2610,26 @@ function skipImport(j, track) {
   return 'skip';
 }
 let importWrite = Promise.resolve();
-function saveImportedTrack(t, legacyId, f, artBlob) {
+function saveImportedTrack(t, legacyId, f, artBlob, valid = () => true) {
   const save = async () => {
+    if (!valid()) throw Error('account changed');
     const tracks = new Map(await db.all('tracks'));
+    if (!valid()) throw Error('account changed');
     for (const [id, track] of S.tracks) if (!tracks.has(id)) tracks.set(id, track);
     const key = meta.dupKey(t);
     const ignored = S.dupIgnore.includes(key);
     let possible;
     for (const other of tracks.values()) {
-      if (other.id === t.id || other.hash === t.hash || other.id === legacyId ||
-          (!ignored && sameRecording(t, other))) return other;
-      if (!ignored && !possible && other.category === t.category && meta.dupKey(other) === key &&
-          t.duration > 0 && other.duration > 0 && Math.abs(t.duration - other.duration) <= 3) possible = other;
+      if (other.id === t.id || other.hash === t.hash || other.id === legacyId) return other;
+      // Equal metadata is a review candidate, not proof that two audio files are identical.
+      if (!ignored && !possible && (sameRecording(t, other) ||
+          (other.category === t.category && meta.dupKey(other) === key &&
+          t.duration > 0 && other.duration > 0 && Math.abs(t.duration - other.duration) <= 3))) possible = other;
     }
     if (possible) t.maybeDupOf = possible.id;
     await db.put('audio', t.id, f);
     await setArt(t, artBlob);
+    if (!valid()) throw Error('account changed');
     try { await saveTrack(t, { sync: false }); }
     catch (e) {
       if (T(t.id) === t) S.tracks.delete(t.id);
@@ -2589,15 +2641,33 @@ function saveImportedTrack(t, legacyId, f, artBlob) {
   importWrite = task.catch(() => {});
   return task;
 }
+async function linkRecordingFile(t, recording, valid) {
+  if (!valid() || !isRecordingId(recording?.vid)) return false;
+  if (t.recordingVid && t.recordingVid !== recording.vid) {
+    toast('This file is linked to a different recording. No existing link was changed.');
+    return false;
+  }
+  if (!t.recordingVid) {
+    t.recordingVid = recording.vid;
+    await saveTrack(t, { sync: false });
+    if (!valid()) return false;
+    if (S.user && t.cloud && !t.remoteRemoved && !missingCloudTracks.has(t.id)) cloud.saveTrack(t,S.user.id).catch(e => syncFailed(e));
+  }
+  return valid();
+}
 async function importOne(j) {
+  const valid=()=>!j.recording || (!S.signingOut && j.recordingOwner===S.user?.id && j.recordingGeneration===authGeneration);
+  if (!valid()) throw Error('account changed');
   const f = j.file;
   j.status = 'Reading'; updateImportRow(j);
   if (f.size < 20000) throw new Error('empty');
   const [hash, legacyId] = await Promise.all([meta.fingerprint(f), meta.trackId(f)]);
+  if (!valid()) throw Error('account changed');
   const exact = T(hash) || T(legacyId) || [...S.tracks.values()].find(t => t.hash === hash);
   if (exact){
-    if(j.recording&&isSong(exact)){
-      if(!exact.liked)await like(exact.id);
+    if(j.recording&&isSong(exact)&&await linkRecordingFile(exact,j.recording,valid)){
+      if(!exact.liked&&valid())await like(exact.id);
+      if(!valid())throw Error('account changed');
       if(exact.local)keepPhoneFile(exact,f);
       else requestOffline(exact.id);
     }
@@ -2626,6 +2696,7 @@ async function importOne(j) {
   if(j.recording){
     const {title,artist,album,explicit}=j.recording;
     Object.assign(t,{title,artist,album,explicit,liked:true,likedAt:Date.now(),edited:true});
+    if(isRecordingId(j.recording.vid))t.recordingVid=j.recording.vid;
   }else if (S.settings.autoFix && t.category === 'Music' && (!reliable || !artBlob)) {
     j.status = 'Identifying'; updateImportRow(j);
     const found = await within(findSong({ title: t.title, artist: t.artist }, { blob: f, duration: t.duration }), 30000, null);
@@ -2638,14 +2709,15 @@ async function importOne(j) {
   if (!artBlob) { artBlob = await meta.makeCover(t.title, t.artist, t.category); t.designedCover = true; t.coverFor = coverKey(t); markDrawn(t); }
   t.category = meta.categorize(t);
   if(j.recording)t.category='Music';
-  const existing = await saveImportedTrack(t, legacyId, f, artBlob);
+  const existing = await saveImportedTrack(t, legacyId, f, artBlob, valid);
+  if (!valid()) throw Error('account changed');
   if (existing){
-    if(j.recording&&!existing.liked)await like(existing.id);
+    if(j.recording&&await linkRecordingFile(existing,j.recording,valid)&&valid()&&!existing.liked)await like(existing.id);
     return skipImport(j, existing);
   }
   keepPhoneFile(t,f);
   j.trackId = t.id;
-  if (t.narrator) await replaceOlderReading(t);
+  // A newly imported narration must not delete any previous recording.
   Object.assign(j, { title: t.title, artist: t.artist, art: artOf(t) });
   if (S.user) {
     j.status = 'Uploading'; updateImportRow(j);
@@ -2654,53 +2726,8 @@ async function importOne(j) {
   j.state = 'done'; j.status = needsReview(t) ? 'Added · check track details' : t.maybeDupOf ? 'Added · possible duplicate' : S.user ? 'Added · in your cloud' : 'Added'; updateImportRow(j);
   return t.maybeDupOf ? 'maybe' : 'ok';
 }
-/* A chapter read again in the new narrator voice replaces the older reading of the same chapter, everywhere. */
-const BOOK_ALIAS = { 'full page fax print': 'animals in the quran tell their stories', 'full page photo print': 'the early muslim women', 'stories of the prophets': 'stories of the prophets for young readers' };
-const readBook = a => { const k = fold(String(a || '')).replace(/[^a-z0-9]+/g, ' ').trim(); return BOOK_ALIAS[k] || k; };
-const chKey = t => fold(String(t || '')).replace(/\.mp3$/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
-async function forgetTrack(id) {
-  const t = T(id); if (!t) return;
-  await removeLocal(id);
-  for (const p of S.playlists.values()) if (p.tracks.includes(id)) { p.tracks = p.tracks.filter(x => x !== id); savePlaylist(p); }
-  if (S.user && t.cloud) cloud.deleteTrack(id).catch(syncFailed);
-}
-async function replaceOlderReading(t) {
-  const b = readBook(t.album), c = chKey(t.title);
-  for (const x of [...S.tracks.values()]) if (x.id !== t.id && x.category === 'Audiobooks' && readBook(x.album) === b && chKey(x.title) === c) await forgetTrack(x.id);
-}
-/** One time: take out the half-finished narration files the Mac picked up as songs, and give the Animals book its real name. */
+// Retain existing narrations and their playlist memberships; only explicit deletion can remove them.
 const liveQueue = () => (S.bookQueue || []).filter(b => b.status !== 'removed');
-/** One time (Med, Dec 2026): the Islamic books and their AI-narrated audiobooks are replaced by Muslim Central's lectures. */
-const ISLAMIC_BOOK = /prophet|qur.?an|hadith|companions|muslim women|messenger|salman|nuh.s voyage|full page (fax|photo) print/i;
-async function removeIslamicBooks() {
-  if (!S.user || await kv.get('islamBooksRemoved1', false)) return removeAllReadings();
-  const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks' && ISLAMIC_BOOK.test(t.album || ''));
-  for (const t of gone) await forgetTrack(t.id);
-  let q = 0; for (const b of S.bookQueue || []) if (ISLAMIC_BOOK.test((b.name || '') + ' ' + (b.file || '')) && b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
-  if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
-  await kv.set('islamBooksRemoved1', true); if (gone.length || q) { S.ver++; render(); }
-  await removeAllReadings();
-}
-/** One time (Med, Dec 2026): the other narrated books (The Alchemist and the rest) come out too. */
-async function removeAllReadings() {
-  // readingsRemoved2 (Dec 2026): also runs when the iPhone isn't signed in, and right at startup, so no device keeps the old books
-  if (await kv.get('readingsRemoved2', false)) return;
-  const gone = [...S.tracks.values()].filter(t => t.category === 'Audiobooks');
-  for (const t of gone) await forgetTrack(t.id);
-  let q = 0; for (const b of S.bookQueue || []) if (b.status !== 'removed') { Object.assign(b, { status: 'removed', at: Date.now() }); q++; }
-  if (q) { kv.set('bookQueue', S.bookQueue); queueStatePush(); }
-  await kv.set('readingsRemoved1', true); await kv.set('readingsRemoved2', true); if (gone.length || q) { S.ver++; render(); }
-}
-async function cleanNarrationLeftovers() {
-  if (!S.user) return;
-  if (await kv.get('narrationClean2', false)) return removeIslamicBooks();
-  const junk = [...S.tracks.values()].filter(t => /\.mp3\.wav$/i.test(t.file || '') || /\.mp3\.wav$/i.test(t.original?.file || ''));
-  for (const t of junk) await forgetTrack(t.id);
-  const NAMES = { 'animals in the quran tell their stories': ['Animals in the Quran Tell Their Stories', 'Ahmad Bahjat'], 'the early muslim women': ['The Early Muslim Women', 'Abdel-Hamid Eliwa'] };
-  for (const t of S.tracks.values()) { const nm = NAMES[readBook(t.album)]; if (nm && t.album !== nm[0]) { Object.assign(t, { album: nm[0], artist: nm[1], albumArtist: nm[1] }); await saveTrack(t); } }
-  await kv.set('narrationClean2', true); if (junk.length) { S.ver++; render(); }
-  await removeIslamicBooks();
-}
 const uploadingTracks = new Map();
 function uploadTrack(t, audioBlob, artBlob) {
   if (uploadingTracks.has(t.id)) return uploadingTracks.get(t.id);
@@ -2710,12 +2737,17 @@ function uploadTrack(t, audioBlob, artBlob) {
   return task;
 }
 async function publishTrack(t, audioBlob, artBlob) {
+  const owner=S.user?.id, generation=authGeneration;
+  const valid=()=>owner && !S.signingOut && owner===S.user?.id && generation===authGeneration;
+  if (!valid() || t.remoteRemoved) throw Error('Cloud removal or account change needs review');
   try {
-    const where = await cloud.uploadFile('audio/' + t.id, audioBlob);
-    if (!where) throw new Error('Sign in to upload');
-    if (artBlob) await cloud.uploadFile('art/' + t.id, artBlob).catch(e => console.warn('upload artwork', e));
+    await cloud.assertTrackWritable(t.id,owner);
+    if(!valid())throw Error('Account changed');
+    const where = await cloud.uploadFile('audio/' + t.id, audioBlob,owner);
+    if (!where || !valid()) throw new Error('Sign in to upload');
+    if (artBlob) await cloud.uploadFile('art/' + t.id, artBlob,owner).catch(e => console.warn('upload artwork', e));
     const { uploadFailed, ...data } = t;
-    if (!(await cloud.saveTrack({ ...data, store: where, cloud: true }))) throw new Error('Cloud library entry was not saved');
+    if (!valid() || !(await cloud.saveTrack({ ...data, store: where, cloud: true },owner))) throw new Error('Cloud library entry was not saved');
     Object.assign(t, { store: where, cloud: true, cloudPublishedAt: Date.now() });
     missingCloudTracks.delete(t.id);
     delete t.uploadFailed;
@@ -2730,7 +2762,7 @@ async function publishTrack(t, audioBlob, artBlob) {
 }
 async function retryImportUpload(id) {
   const t = T(id);
-  if (!t?.local || !S.user || t.cloud && !missingCloudTracks.has(id)) return;
+  if (!t?.local || t.remoteRemoved || !S.user || t.cloud && !missingCloudTracks.has(id)) return;
   try {
     const [audio, art] = await Promise.all([db.get('audio', id), db.get('art', id)]);
     if (!audio) return toast('Original file is missing on this device');
@@ -2765,7 +2797,7 @@ async function migrateToR2() {
     } catch (e) { console.warn('move', e); }
   }
   for (const p of S.playlists.values()) if (p.cover && p.coverStore !== 'r2') { const b = await db.get('art', 'pl:' + p.id); if (b) { await cloud.uploadFile('art/pl-' + p.id, b).catch(() => {}); p.coverStore = 'r2'; old.push('art/pl-' + p.id); await savePlaylist(p); } }
-  if (old.length) await cloud.removeSupabaseFiles(old).catch(() => {});
+  // Keep originals until explicit, verified storage reconciliation; never delete here.
   migrating = false;
   toast(moved === todo.length ? `All ${count(moved)} moved. Streaming is now free and unlimited.` : `Moved ${moved} of ${todo.length}. The rest will finish next time.`);
 }
@@ -2849,7 +2881,8 @@ async function downloadSongs(ids, label) {
   for (const t of ts) {
     try {
       const u = await cloud.fileUrl('audio/' + t.id, t.store === 'r2'); if (!u) continue;
-      const b = await (await fetch(u)).blob(); if (!b.size) continue;
+      const response = await fetch(u); if (!response.ok) continue;
+      const b = await response.blob(); if (!b.size || /text\/|json|html/i.test(b.type)) continue;
       await db.put('audio', t.id, b); t.local = true; t.downloaded = true; await saveTrack(t, { sync: false }); n++;
       if (n % 5 === 0) toast(`Downloaded ${n} of ${ts.length}…`);
     } catch (e) { if (isQuotaError(e)) { quotaWarning(); break; } }
@@ -3110,7 +3143,7 @@ VIEWS.settings = () => {
       <div class="set-row"><div class="lbl"><b>Storage on this device</b><span id="storage-used">${count(local)} saved here</span></div>${S.user ? '<button class="btn ghost" data-action="clear-device">Remove downloads</button>' : ''}</div></div>`; },
     account: () => {
       if (!cloud.cloudConfigured()) return `<div class="settings-group"><div class="set-row"><div class="lbl"><b>Cloud library isn’t connected yet</b><span>Your music is saved in this browser on this device only. Once the cloud is connected, you can sign in here and play your library on every device.</span></div></div></div>`;
-      if (!S.user) return `<div class="settings-group"><div class="set-row block"><div class="lbl"><b>Sign in</b><span>Use the same login on every device to get the same library, playlists and likes. Each person’s library is private to them.</span></div>
+      if (!S.user) return `<div class="settings-group"><div class="set-row block"><div class="lbl"><b>Sign in</b><span>${libraryAccountConflict ? 'This profile is linked to a different account. Your existing local library has been preserved. ' : ''}Use the same login on every device for your library. This browser profile keeps one account’s library; use a separate profile for another account.</span></div>
         <form class="auth" data-action="noop"><input class="input" id="auth-email" type="email" placeholder="Email" autocomplete="email" required><input class="input" id="auth-pass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" required minlength="6">
         <div class="row-actions"><button class="btn primary" data-action="sign-in">Sign in</button><button class="btn" data-action="sign-up">Create account</button></div></form></div></div>`;
       const localOnly = [...S.tracks.values()].filter(t => t.local && !t.cloud).length;
@@ -3140,10 +3173,10 @@ VIEWS.settings = () => {
 /* =====================================================================
    Player
    ===================================================================== */
-async function srcFor(t) {
+async function srcFor(t, onlineOnly = false) {
   if(t.kind==='ytmusic'){
     const file=matchedFile(t);
-    return file&&isOff(file)?srcFor(file):'yt:'+t.vid;
+    return !onlineOnly&&file&&isOff(file)?srcFor(file):'yt:'+t.vid;
   }
   if (t.kind === 'yt') return 'yt:' + t.vid;
   if (t.kind === 'hadith' && !t.local) { if (!HD.wait.has(t.id) && t.id === P.queue[P.idx]) toast('Reading this hadith…'); try { await hdNarrate(t); } catch (e) { console.warn('hadith voice', e); toast('Couldn’t load the narrator voice. Check your connection and try again.'); return null; } }
@@ -3152,6 +3185,7 @@ async function srcFor(t) {
     if (t.local) { const b = await db.get('audio', t.id); if (b) { if (!P.objUrls.has(t.id)) P.objUrls.set(t.id, URL.createObjectURL(b)); return P.objUrls.get(t.id); } }
     return (NATIVE ? t.url : t.url?.replace(/^http:/, 'https:')) || null;
   }
+  if (onlineOnly) return t.cloud && S.user && navigator.onLine ? cloud.fileUrl('audio/' + t.id, t.store === 'r2' || cloud.r2On(), {refresh:true}).catch(()=>null) : null;
   if (NATIVE && S.offPaths?.[t.id]?.path) return S.offPaths[t.id].path; // saved on this phone for offline
   if (window.fofDesktop && S.deskPaths?.[t.id] && !t.local && await window.fofDesktop.exists(S.deskPaths[t.id]).catch(() => false)) return 'fofile://local' + S.deskPaths[t.id].split('/').map(encodeURIComponent).join('/'); // the file on this Mac
   if (!t.local && P.prefetchId === t.id && P.objUrls.has(t.id)) return P.objUrls.get(t.id); // downloaded ahead while the last song played
@@ -3187,7 +3221,22 @@ async function loadTrack(id, { autoplay = true, quiet = false } = {}) {
   if (t.kind === 'episode' || t.category === 'Talks & Lectures') { const pr = S.pod.prog[t.id]; if (pr && !pr.done && pr.t > 0) { P.resumeAt = pr.t; P.resumeId = t.id; } }
   paintNow(t);
   try { const pr = engine.load(src, { gainDb: gainFor(t), autoplay, start: NATIVE && P.resumeId === id ? P.resumeAt : 0 }); if (NATIVE && !engine.ytOn) natMark(engine.i, t.id); await pr; }
-  catch (e) { if (e.name === 'NotAllowedError') { updatePlayIcons(); } else if (e.name !== 'AbortError') console.warn(e); }
+  catch (e) {
+    if (generation !== trackLoad || current()?.id !== id || e.name === 'AbortError') return false;
+    if (e.name === 'NotAllowedError') {
+      updatePlayIcons(); if (!quiet) toast('Tap Play to start this song.'); return false;
+    }
+    // A stale URL or bad local copy must not falsely report success. Retry exactly this recording
+    // from its authorized online source and leave the existing file untouched.
+    const fallback = navigator.onLine ? await srcFor(t,true) : null;
+    if (generation !== trackLoad || current()?.id !== id) return false;
+    if (!fallback) { if (!quiet) toast('Could not play this song. Try again when connected.'); return false; }
+    try {
+      const retry=engine.load(fallback,{gainDb:gainFor(t),autoplay});
+      if (NATIVE && !engine.ytOn) natMark(engine.i,t.id);
+      await retry;
+    } catch { if(generation===trackLoad&&!quiet) toast('Could not play this song. Try again.'); return false; }
+  }
   if (generation !== trackLoad || current()?.id !== id) return false;
   if (autoplay) P.played.push(t.id);
   startListen(t.id);
@@ -3216,7 +3265,7 @@ async function playList(ids, start = 0, { shuffle = false, context = '', ctxRout
   const pending = loadTrack(P.queue[P.idx]);
   const generation = trackLoad;
   const ok = await pending;
-  if (!ok && generation === trackLoad) { const k = P.queue.findIndex((id, i) => i > start && (T(id)?.local || (S.user && T(id)?.cloud))); if (k > 0) { P.idx = k; loadTrack(P.queue[k]); } }
+  // An explicit selection stays on that song if it fails; never silently play a different one.
   return ok&&generation===trackLoad;
 }
 function recordCtx(route, title) {
@@ -4219,6 +4268,19 @@ async function setFlowFeedback(t, value) {
   toast({ more: 'Flow will play more like this', less: 'Flow will play less like this', block: 'Removed from future Flow mixes', clear: 'Flow preference cleared' }[value]);
 }
 
+let musicHeartWrite=Promise.resolve();
+function rememberMusicHeart(owner,t,liked){
+ const row={...t},id=t.id;
+ const write=musicHeartWrite.catch(()=>{}).then(async()=>{
+  const ids=new Set(await kv.get('musicLikes:'+owner,[]));
+  const rows=await kv.get('musicHeartRows:'+owner,{});
+  if(liked){ids.add(id);rows[id]=row;}
+  else{ids.delete(id);delete rows[id];}
+  await Promise.all([kv.set('musicLikes:'+owner,[...ids]),kv.set('musicHeartRows:'+owner,rows)]);
+ });
+ musicHeartWrite=write;
+ return write;
+}
 async function like(id) {
   const t = T(id); if (!t) return;
   if(t.kind==='ytmusic'){
@@ -4227,14 +4289,15 @@ async function like(id) {
     if(t.phoneLiked&&!t.youtubeLiked){
       t.phoneLiked=false;t.liked=false;
       musicSnapshot.liked=musicSnapshot.liked.filter(x=>x.id!==id);
-      await kv.set('musicLikes:'+S.user.id,musicSnapshot.all.filter(x=>x.phoneLiked).map(x=>x.id));
+      await rememberMusicHeart(S.user.id,t,false);
       if(current()===t)paintNow(t);
       render();return toast('Removed from phone Likes. Saved files are unchanged.');
     }
     if(!t.phoneLiked){
       t.phoneLiked=true;t.liked=true;
-      if(!musicSnapshot.liked.includes(t))musicSnapshot.liked.unshift(t);
-      await kv.set('musicLikes:'+S.user.id,musicSnapshot.all.filter(x=>x.phoneLiked).map(x=>x.id));
+      if(!musicSnapshot.liked.some(x=>x.id===id))musicSnapshot.liked.unshift(t);
+      if(!musicSnapshot.songs.some(x=>x.id===id))musicSnapshot.songs.unshift(t);
+      await rememberMusicHeart(S.user.id,t,true);
       if(current()===t)paintNow(t);
       render();
     }
@@ -4242,8 +4305,10 @@ async function like(id) {
     if(!file.liked)await like(file.id);else requestOffline(file.id);
     t.liked=true;render();return;
   }
-  t.liked = !t.liked; t.likedAt = t.liked ? Date.now() : 0;
-  await saveTrack(t);
+  const owner=S.user?.id, generation=authGeneration;
+  t.liked = !t.liked; t.likeUpdatedAt = Date.now(); t.likedAt = t.liked ? t.likeUpdatedAt : 0;
+  await saveTrack(t, {sync:false});
+  if (owner && S.user?.id===owner && generation===authGeneration && !S.signingOut && t.cloud && !t.remoteRemoved) cloud.saveTrack({...t},owner).catch(syncFailed);
   if(t.liked){requestOffline(id);keepPhoneFile(t)}
   refreshOffline();
   $$(`.like-btn[data-id="${id}"]`).forEach(b => b.classList.toggle('on', t.liked));
@@ -4547,7 +4612,7 @@ async function autoOfflineNow(manual = false) {
   try {
     await checkOffPaths();
     const all = [...S.tracks.values()].filter(t => t.cloud && !t.ext);
-    const owner=S.user?.id;if(!owner)return;
+    const owner=S.user?.id,generation=authGeneration;if(!owner)return;
     const ranked = all.slice().sort((a, b) => (b.plays || 0) - (a.plays || 0) || (b.addedAt || 0) - (a.addedAt || 0));
     const top = o.top < 0 ? ranked : o.top ? ranked.filter(t => t.plays > 0).slice(0, o.top) : [];
     const upnext = o.upnext ? P.queue.slice(P.idx + 1, P.idx + 11).map(id => T(id)).filter(t => t && t.cloud) : [];
@@ -4560,7 +4625,7 @@ async function autoOfflineNow(manual = false) {
     let used = all.filter(isOff).reduce((x, t) => x + (t.size || (t.duration || 200) * 24000), 0);
     let n = 0, fails = 0, i = 0;
     const started=new Set();
-    const valid=()=>owner===S.user?.id&&!S.signingOut&&S.settings.autoOffline!==false;
+    const valid=()=>owner===S.user?.id&&generation===authGeneration&&!S.signingOut&&S.settings.autoOffline!==false;
     const take=()=>{
       while(urgentSongs.size){
         const id=urgentSongs.values().next().value;urgentSongs.delete(id);
@@ -4600,17 +4665,18 @@ async function autoOfflineNow(manual = false) {
 }
 function autoUploadNow() {
   if (!S.user || !navigator.onLine || uploading || IMP.running) return;
-  if ([...S.tracks.values()].some(t => t.local && !t.cloud)) return uploadLocal({ quiet: true });
+  if ([...S.tracks.values()].some(t => t.local && !t.cloud && !t.remoteRemoved)) return uploadLocal({ quiet: true });
 }
 async function uploadLocal({ quiet = false } = {}) {
   if (uploading) return;
-  const ts = [...S.tracks.values()].filter(t => t.local && !t.cloud);
+  const owner=S.user?.id, generation=authGeneration;
+  const ts = [...S.tracks.values()].filter(t => t.local && !t.cloud && !t.remoteRemoved);
   if (!ts.length) return; uploading = true;
   let n = 0, failed = 0, lastErr = null; if (!quiet) toast(`Uploading ${count(ts.length)} to your cloud library…`);
   // One song that won't upload used to stop every song after it; now it's skipped and the rest keep going.
   for (const t of ts) {
-    if (!navigator.onLine) break;
-    try { const a = await db.get('audio', t.id); const art = await db.get('art', t.id); if (a) { await uploadTrack(t, a, art); n++; } }
+    if (!navigator.onLine || S.signingOut || owner!==S.user?.id || generation!==authGeneration) break;
+    try { const a = await db.get('audio', t.id); const art = await db.get('art', t.id); if (a && !S.signingOut && owner===S.user?.id && generation===authGeneration) { await uploadTrack(t, a, art); n++; } }
     catch (e) { failed++; lastErr = e; console.warn('Upload failed:', t.title, e); }
   }
   uploading = false;
@@ -4876,7 +4942,7 @@ document.addEventListener('click', async e => {
         return;
       }
       case 'discover-retry': refreshDiscover(); return;
-      case 'clear-q': go('search'); return;
+      case 'clear-q': { clearTimeout(searchT); const f=$('#search-input'); if(f) f.value=''; S.param=''; history.replaceState(null,'','#/search'); render(); $('#search-input')?.focus(); return; }
       case 'apply-update': return applyUpdate({ manual: true });
       case 'check-update': { await checkVersion(); if (!$('#update-bar').classList.contains('show')) toast('You’re on the newest version'); return; }
       case 'refix-all': return refixAll();
@@ -4900,7 +4966,9 @@ document.addEventListener('click', async e => {
           const tryIt = () => a.dataset.action === 'sign-in' ? cloud.signIn(email, pass) : null;
           if (a.dataset.action === 'sign-in') { try { await tryIt(); } catch (e1) { if (!net(e1)) throw e1; toast('Connecting…'); await new Promise(r => setTimeout(r, 3000)); await tryIt(); } }
           else { const live = await cloud.signUp(email, pass); if (!live) { a.disabled = false; return toast('Check your email to confirm your account, then sign in here'); } }
-          S.user = await cloud.user(); void downloadMusic(); await syncDown(); render();
+          const {data: {session}} = await (await cloud.sb()).auth.getSession();
+          if (!await useCloudSession(session)) { a.disabled=false; return; }
+          await syncDown(); render();
           const localOnly = [...S.tracks.values()].filter(t => t.local && !t.cloud).length;
           toast(localOnly ? 'Signed in · uploading your songs' : 'Signed in');
         } catch (err) { a.disabled = false; toast(friendlyError(err, 'Couldn’t sign in. Try again.')); }
@@ -4909,13 +4977,13 @@ document.addEventListener('click', async e => {
       case 'sign-out':
         if (S.signingOut) return;
         S.signingOut = true;
-        authGeneration++;
+        authGeneration++; clearTimeout(pushT);
         try {
           await authRecovery;
           unpairMac(); await cloud.signOut();
           await kv.set('authBackup', null);
           clearMusic(); S.user = null;
-          authNoticeShown = false;
+          authNoticeShown = false; libraryAccountConflict=false;
           missingCloudTracks.clear();
           render();
         } catch { toast('Couldn’t sign out. Try again.'); }
@@ -7824,8 +7892,7 @@ async function offlineQuran(o) {
   S.qOff = S.qOff || await kv.get('qOff', {});
   const seen = [];
   if (o.quran) for (const id of S.history) { const m = /^(qur|qs):(.+):(\d+)$/.exec(id); if (!m) continue; const t = S.ext.get(id); const n = t?.surah || (m[1] === 'qs' ? +m[3] : 0); if (!n || seen.some(x => x.n === n)) continue; seen.push({ n, rid: m[2] }); if (seen.length >= 3) break; }
-  const keys = new Set(seen.map(x => x.rid + ':' + x.n));
-  for (const [k, v] of Object.entries(S.qOff)) if (!keys.has(k)) { for (const [id, path] of Object.entries(v.files || {})) { await NATIVE.removeFile({ name: path.split('/').pop() }).catch(() => {}); const t = S.ext.get(id); if (t?.path === path) delete t.path; } delete S.qOff[k]; }
+  // The recent-surah policy controls what is added, not which existing offline files survive.
   await kv.set('qOff', S.qOff);
   for (const { n, rid } of seen) {
     const k = rid + ':' + n; if (S.qOff[k]?.done) continue;

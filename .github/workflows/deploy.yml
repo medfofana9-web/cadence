@@ -23,6 +23,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate app and regression checks
+        run: |
+          node --check app.js
+          for test in tests/*.mjs; do node "$test"; done
       - name: Stamp version
         run: |
           echo "{\"version\":\"${GITHUB_SHA}\"}" > version.json

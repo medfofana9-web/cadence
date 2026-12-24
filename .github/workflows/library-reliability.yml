@@ -1,0 +1,19 @@
+name: Library and playback regression checks
+on:
+  push:
+    branches: ['fix/library-recovery-*']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          node --check app.js
+          for test in tests/*.mjs; do node "$test"; done
