@@ -16,6 +16,9 @@ const cfg = readFileSync('config.js', 'utf8');
 const SB = cfg.match(/supabaseUrl:\s*'([^']+)'/)[1], KEY = cfg.match(/supabaseAnonKey:\s*'([^']+)'/)[1];
 const problems = [], add = (title, body) => { if (!problems.some(p => p.title === title)) problems.push({ title: title.slice(0, 120), body }); };
 const strip = u => String(u).replace(/[?#].*$/, '');
+// The app reads the catalogs from GitHub's raw server first and falls back to the copy on the site, so a raw-server
+// error there is not a problem by itself (a real failure still shows up as a stuck or blank screen, or a [catalog] issue).
+const RAW_FALLBACK = /^https:\/\/raw\.githubusercontent\.com\/medfofana9-web\/cadence\/main\/lib\/(muslimcentral|mctafsir)\.json$/;
 
 // 1. reports from people's copies of the app
 try {
@@ -36,9 +39,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   let at = 'start'; const seen = [];
   page.on('pageerror', e => seen.push({ at, kind: 'crash', text: `${e.message}\n${(e.stack || '').split('\n').slice(0, 6).join('\n')}` }));
-  page.on('console', m => { if (m.type() === 'error' && !NOISE.test(m.text())) seen.push({ at, kind: 'console error', text: m.text() }); });
-  page.on('requestfailed', q => { const u = strip(q.url()); if (!NOISE.test(u) && !/\.(mp3|m4a)$/.test(u)) seen.push({ at, kind: 'failed load', text: `${u} (${q.failure()?.errorText})` }); });
-  page.on('response', r => { const u = strip(r.url()); if (r.status() >= 400 && !NOISE.test(u) && !/\.(mp3|m4a)$/.test(u)) seen.push({ at, kind: `HTTP ${r.status()}`, text: u }); });
+  page.on('console', m => { if (m.type() === 'error' && !NOISE.test(m.text()) && !RAW_FALLBACK.test(strip(m.location()?.url || ''))) seen.push({ at, kind: 'console error', text: m.text() }); });
+  page.on('requestfailed', q => { const u = strip(q.url()); if (!NOISE.test(u) && !RAW_FALLBACK.test(u) && !/\.(mp3|m4a)$/.test(u)) seen.push({ at, kind: 'failed load', text: `${u} (${q.failure()?.errorText})` }); });
+  page.on('response', r => { const u = strip(r.url()); if (r.status() >= 400 && !NOISE.test(u) && !(r.status() >= 500 && RAW_FALLBACK.test(u)) && !/\.(mp3|m4a)$/.test(u)) seen.push({ at, kind: `HTTP ${r.status()}`, text: u }); });
   await page.goto(SITE, { waitUntil: 'networkidle', timeout: 60000 });
   for (const r of ROUTES) {
     at = r; await page.evaluate(h => { location.hash = '#/' + h; }, r); await page.waitForTimeout(4500);
@@ -58,7 +61,13 @@ const playable = async (label, url, headers = {}) => {
 };
 for (const [file, min] of [['lib/muslimcentral.json', 'series'], ['lib/mctafsir.json', 'surahs']]) {
   try {
-    const j = await (await fetch(RAW + file + '?t=' + Date.now())).json(), age = (Date.now() - j.built) / 36e5;
+    // GitHub's raw server has short outages (503 with an XML page): try it three times, then the copy on the site
+    let j; for (const [i, u] of [RAW + file, RAW + file, RAW + file, new URL(file, SITE).href].entries()) {
+      if (i) await new Promise(ok => setTimeout(ok, 20000));
+      const r = await fetch(u + '?t=' + Date.now()).catch(e => ({ ok: false, status: e.message }));
+      if (r.ok) { j = await r.json(); break; } if (i === 3) throw new Error(`HTTP ${r.status} from the raw server and the site`);
+    }
+    const age = (Date.now() - j.built) / 36e5;
     if (age > 36) add(`[catalog] ${file} is ${Math.round(age)} hours old`, 'The daily "Muslim Central catalog" workflow has not updated it. Check that workflow\'s latest run.');
     const n = Object.keys(j[min] || {}).length; if (n < (min === 'series' ? 20 : 100)) add(`[catalog] ${file} looks too small (${n} ${min})`, 'A feed may have failed during the build.');
     if (min === 'series') for (const id of ['mc-menk-short', 'mc-khidr', 'mc-shady-all']) { const s = j.series.find(x => x.id === id); if (!s?.episodes?.length) add(`[catalog] ${id} is missing or empty`, file); else await playable(`${id} (${s.episodes[0].title})`, s.episodes[0].url); }
