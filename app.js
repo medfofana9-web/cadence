@@ -16,7 +16,8 @@ import * as feysal from './lib/feysal.js';
 import * as problems from './lib/report.js';
 import { YtAudio } from './lib/yt.js';
 import * as narrator from './lib/voice.js';
-import { Index, fold } from './lib/search.js';
+import { relevance } from './lib/matches.js';
+import { Index, fold, metadata, searchTracks, catalogMatches } from './lib/search.js';
 import { FLOW_STYLES, mergeFlowFeedback, selectFlow } from './lib/flow.js';
 import { createDetailCache, distinctRecommendations, groupReleases } from './lib/discover.js';
 import { thumbnail, artColors } from './lib/image.js';
@@ -1616,25 +1617,25 @@ function catalogLookup(query) {
   });
 }
 function discoverRows(results) {
+  const query = S.param.trim();
   const key = (title, artist) => fold(title) + '\u0000' + fold(artist);
-  const library = new Set([...S.tracks.values()].flatMap(t => [
+  const library = new Set([...S.tracks.values(), ...(musicSnapshot?.all || [])].flatMap(t => [
     key(t.title, t.artist),
     ...artistCredits(t.artist).map(a => key(t.title, a)),
   ]));
-  const seen = new Set();
-  const rows = results.filter(t => {
-    if (S.settings.hideExplicit && t.trackExplicitness === 'explicit') return false;
-    const id = key(t.trackName, t.artistName);
-    if (library.has(id) || seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
+  const hits = catalogMatches(query, results.filter(t =>
+    !(S.settings.hideExplicit && t.trackExplicitness === 'explicit') &&
+    !library.has(key(t.trackName, t.artistName))));
+  const rows = hits.map(hit => hit.track);
+  const slot = $('#online-first'), box = $('#discover-results');
+  if (slot && box && hits.length && relevance(query, hits[0]) >= 4)
+    slot.append(box.parentElement);
   if (!rows.length) return '<p class="muted">No new songs found in the catalog.</p>';
   return '<div class="catalog-grid">' + rows.slice(0, 16).map(t => {
     const link = appleLink(t.trackViewUrl);
     const art = t.artworkUrl100 || '';
     const item = { title: t.trackName, artist: t.artistName, album: t.collectionName || '', art };
-    const query = encodeURIComponent(t.artistName + ' ' + t.trackName + ' official audio');
+    const query = encodeURIComponent(t.artistName + ' ' + t.trackName);
     const detail = [item.artist, item.album].filter(Boolean).join(' · ');
     return `<article class="catalog-hit">
       <img loading="lazy" src="${esc(art)}" alt="">
@@ -1742,34 +1743,37 @@ VIEWS.search = () => {
   }
   const filter = S.searchView || 'all';
   const tabs = `<div class="chips" aria-label="Search filters">${[['all', 'All'], ['library', 'In Library'], ['discover', 'Songs online'], ['shows', 'Podcasts']].map(([key, label]) => `<button class="chip ${key === filter ? 'on' : ''}" aria-pressed="${key === filter}" data-action="search-view" data-view="${key}">${label}</button>`).join('')}</div>`;
-  const page = `<div class="page-head"><h1>Search</h1></div>${input}${tabs}${filter==='all'||filter==='library'?musicResults(q):''}`;
+  const page = `<div class="page-head"><h1>Search</h1></div>${input}${tabs}`;
   const hint = q.trim().length < 2 ? 'Enter at least two characters.' : '';
   const online = (name, id) => `<section class="section"><div class="section-head"><h2>${name}</h2></div><div id="${id}" aria-live="polite">${hint}</div></section>`;
-  const discover = (filter === 'all' || filter === 'discover' ? online('Songs online', 'discover-results') : '') +
+  const uploads = q.trim().length >= 2 && (filter === 'all' || filter === 'discover')
+    ? `<a class="see-all" href="https://music.youtube.com/search?q=${encodeURIComponent(q.trim())}" target="_blank" rel="noopener noreferrer">Search YouTube Music for mixtapes and uploads ↗</a>` : '';
+  const discover = uploads + (filter === 'all' || filter === 'discover' ? online('Songs online', 'discover-results') : '') +
     (filter === 'all' || filter === 'shows' ? online('Podcasts', 'catalog-shows') : '');
   if (filter === 'discover' || filter === 'shows') return page + discover;
   const res = S.index.search(q, 300).filter(r => r.kind !== 'song' || !(S.settings.hideExplicit && T(r.key)?.explicit));
-  const songs = res.filter(r => r.kind === 'song').map(r => T(r.key)).filter(Boolean).filter(t => !(S.settings.hideExplicit && t.explicit));
+  const songs = searchTracks(q, allowedMusic(musicSnapshot?.all || []),
+    res.filter(r => r.kind === 'song').map(r => T(r.key)).filter(Boolean));
+  const exact = songs.length && relevance(q, metadata(songs[0])) >= 4;
+  const start = page + (filter === 'all' && !exact ? '<div id="online-first"></div>' : '');
   const artists = res.filter(r => r.kind === 'artist').slice(0, 12);
   const albums = res.filter(r => r.kind === 'album').slice(0, 12);
   const pls = res.filter(r => r.kind === 'playlist').slice(0, 8);
   const genres = res.filter(r => r.kind === 'genre').slice(0, 8);
-  if (!res.length) return `${page}<section class="section"><div class="section-head"><h2>In Library</h2></div><p class="muted">No library matches for “${esc(q)}”.</p></section>${discover}`;
+  if (!res.length && !songs.length) return `${start}<section class="section"><div class="section-head"><h2>In Library</h2></div><p class="muted">No library matches for “${esc(q)}”.</p></section>${discover}`;
   const top = res[0];
-  const songKey = listKey(songs.map(t => t.id), 'Search');
   let topHtml = '';
-  if (top.kind === 'song') { const t = T(top.key); topHtml = `<div class="top-result sr-item" data-play-list="${songKey}" data-i="0" style="${ambient(t.colors)}"><img src="${artOf(t)}" alt=""><div><div class="eyebrow">Song</div><h2 class="ellipsis">${esc(t.title)}</h2><div class="muted ellipsis">${esc(t.artist)}</div></div><span class="hover-play show"><svg><use href="#i-play"/></svg></span></div>`; }
-  else { const ts = top.kind === 'artist' ? groups('creditedArtist').get(top.key) : top.kind === 'album' ? groups('album').get(top.key) : top.kind === 'genre' ? mixTracks(top.key) : S.playlists.get(top.key)?.tracks.map(id => T(id)).filter(Boolean);
+  if (!exact && top && top.kind !== 'song') { const ts = top.kind === 'artist' ? groups('creditedArtist').get(top.key) : top.kind === 'album' ? groups('album').get(top.key) : top.kind === 'genre' ? mixTracks(top.key) : S.playlists.get(top.key)?.tracks.map(id => T(id)).filter(Boolean);
     const href = top.kind === 'playlist' ? 'playlist/' + top.key : top.kind === 'genre' ? 'mix/' + top.key : top.kind + '/' + top.key;
     topHtml = `<div class="top-result sr-item" data-href="${esc(href)}" style="${ambient(colorsOf(ts || []))}"><div class="${top.kind === 'artist' ? 'round' : ''} tr-art">${collageHtml(ts || [])}</div><div><div class="eyebrow">${{ artist: 'Artist', album: 'Album', playlist: 'Playlist', genre: 'Genre' }[top.kind]}</div><h2 class="ellipsis">${esc(top.primary)}</h2><div class="muted">${count((ts || []).length)}</div></div></div>`; }
-  return `${page}<div class="section-head" style="margin-top:24px"><h2>In Library</h2></div>
-    <div class="search-top"><section><div class="section-head"><h2>Top result</h2></div>${topHtml}</section>
-    ${songs.length ? `<section><div class="section-head"><h2>Songs</h2></div>${trackRows(songs.slice(0, 5), { key: songKey, context: 'Search', header: false, cols: [] })}</section>` : ''}</div>
+  return `${start}<div class="section-head" style="margin-top:24px"><h2>In Library</h2></div>
+    ${topHtml}
+    ${songs.length ? trackRows(songs, { context: 'Search', header: false, cols: [] }) : ''}
     ${artists.length ? shelf('Artists', artists.map(r => { const ts = groups('creditedArtist').get(r.key) || []; return collCard({ href: 'artist/' + r.key, title: r.key, sub: count(ts.length), tracks: ts, round: true, img: artOf(ts[0]) }); }).join('')) : ''}
     ${albums.length ? shelf('Albums', albums.map(r => { const ts = groups('album').get(r.key) || []; const [al, ar] = r.key.split('\u0001'); return collCard({ href: 'album/' + r.key, title: al, sub: ar, tracks: ts }); }).join('')) : ''}
     ${pls.length ? shelf('Playlists', pls.map(r => { const p = S.playlists.get(r.key); return p ? collCard({ href: 'playlist/' + p.id, title: p.name, sub: count(p.tracks.length), tracks: p.tracks.map(id => T(id)).filter(Boolean), img: S.plCovers.get(p.id) }) : ''; }).join('')) : ''}
     ${genres.length ? `<section class="section"><div class="section-head"><h2>Genres</h2></div><div class="chips">${genres.map(r => `<button class="chip" data-href="mix/${esc(r.key)}">${esc(r.key)}</button>`).join('')}</div></section>` : ''}
-    ${songs.length > 5 ? `<section class="section"><div class="section-head"><h2>All songs</h2><span class="muted">${songs.length}</span></div>${trackRows(songs, { context: 'Search', cols: ['album'] })}</section>` : ''}${discover}`;
+    ${discover}`;
 };
 function rebuildIndex() {
   const e = [];
@@ -2063,11 +2067,6 @@ function streamShelf(){
   return phoneRail(p.title,tracks.map((t,j)=>trackCard(t,k,j)).join(''),i?'stream/shelf-'+(i-1):'stream/history');
  }).join('');
 }
-function musicResults(q){
- if(!musicSnapshot||q.trim().length<2)return '';
- const matches=allowedMusic(musicSnapshot.all).filter(t=>fold(t.title+' '+t.artist+' '+t.album).includes(fold(q))).slice(0,15);
- return matches.length?`<div class="fm-block"><h2>YouTube Music</h2>${trackRows(matches,{context:'YouTube Music',clean:true,header:false,cols:[]})}</div>`:'';
-}
 function streamView(){
  const m=musicSnapshot;
  const header=`<div class="ml-head"><h1>YouTube Music</h1>${S.user?'<button data-action="ym-refresh">Refresh</button>':''}</div>
@@ -2088,7 +2087,8 @@ function streamView(){
  const match=/^(list|shelf)-(\d+)$/.exec(tab);
  const group=match?(match[1]==='list'?m.playlists:m.shelves)[+match[2]]:null;
  const title=group?.title||({songs:'Saved songs',liked:'Liked Music',history:'YouTube history'}[tab]||'Songs');
- const query=S.musicQuery||'',ts=allowedMusic(group?.tracks||(['songs','liked','history'].includes(tab)?m[tab]:m.songs)).filter(t=>!query||fold(t.title+' '+t.artist+' '+t.album).includes(fold(query)));
+ const query=S.musicQuery||'',source=allowedMusic(group?.tracks||(['songs','liked','history'].includes(tab)?m[tab]:m.songs));
+ const ts=query.trim()?searchTracks(query,source):source;
  const files=fileIndex();
  let offline=0,streamOnly=0;
  for(const t of ts){
