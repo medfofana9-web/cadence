@@ -1,4 +1,5 @@
 import {parseMusicLibrary} from './lib/music-sync.js';
+import {librarySongs,filterLibrarySongs} from './lib/library-songs.js';
 import {weekly} from './lib/weekly.js';
 import { appleLink, videoLink, musicHandoff } from './lib/catalog.js';
 import * as prayers from './lib/prayers.js';
@@ -1752,7 +1753,7 @@ VIEWS.search = () => {
     (filter === 'all' || filter === 'shows' ? online('Podcasts', 'catalog-shows') : '');
   if (filter === 'discover' || filter === 'shows') return page + discover;
   const res = S.index.search(q, 300).filter(r => r.kind !== 'song' || !(S.settings.hideExplicit && T(r.key)?.explicit));
-  const songs = searchTracks(q, allowedMusic(musicSnapshot?.all || []),
+  const songs = searchTracks(q, allowedMusic(musicSnapshot?.songs || []),
     res.filter(r => r.kind === 'song').map(r => T(r.key)).filter(Boolean));
   const exact = songs.length && relevance(q, metadata(songs[0])) >= 4;
   const start = page + (filter === 'all' && !exact ? '<div id="online-first"></div>' : '');
@@ -1795,13 +1796,13 @@ function sorted(ts, key, dir) { const f = SORTS[key] || SORTS.added; return [...
 const CAT_SHORT = { 'Quran & Recitation': 'Quran', 'Talks & Lectures': 'Talks' };
 const songHours = ts => { const m = Math.round(ts.reduce((a, t) => a + (t.duration || 0), 0) / 60); return m >= 90 ? `${Math.round(m / 60)} hours` : m >= 60 ? '1 hour' : `${m} min`; };
 VIEWS.songs = () => {
-  const all = visible();
+  const all = completeLibrary();
   if (!all.length) return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Songs</h1></div></div>${emptyLib()}`;
   const duplicates = duplicateGroups().length;
   const cats = [...new Set(all.map(t => t.category))];
   const [cat, filter] = [cats.includes(S.param) ? S.param : '', S.songFilter || ''];
   let list = all.filter(t => !cat || t.category === cat);
-  if (filter) { const f = fold(filter); list = list.filter(t => fold(`${t.title} ${t.artist} ${t.album}`).includes(f)); }
+  if (filter) list = filterLibrarySongs(list,filter);
   list = sorted(list, S.settings.songSort, S.settings.songDir);
   const k = listKey(list.map(t => t.id), cat || 'Songs');
   const sk = S.settings.songSort || 'added', az = sk === 'title' || sk === 'artist';
@@ -1909,7 +1910,7 @@ const artistImg = (ts, name) => {
   return artOf(ts.find(t => S.thumbs.has(t.id) || S.art.has(t.id)) || ts[0]);
 };
 VIEWS.artists = () => {
-  const g = [...groups('creditedArtist')].sort((a, b) => a[0].localeCompare(b[0]));
+  const g = [...savedArtistGroups().values()].map(g=>[g.name,g.tracks]).sort((a,b)=>a[0].localeCompare(b[0]));
   if (!g.length) return `<div class="page-head"><h1>Artists</h1></div>${emptyLib()}`;
   const letters = new Set(g.map(([a]) => azLetter(a)));
   return `<div class="page-head"><div><div class="eyebrow">Library</div><h1>Artists</h1></div><span class="muted">${g.length}</span></div>${g.length > 24 ? `<nav class="az-bar" aria-label="Jump to letter">${AZ.map(l => `<button data-action="az" data-id="${l}" class="${letters.has(l) ? '' : 'off'}">${l}</button>`).join('')}</nav>` : ''}<div class="artist-grid">${bigGrid(g, ([a, ts]) => collCard({ href: 'artist/' + a, title: a, sub: count(ts.length), tracks: ts, round: true, img: artistImg(ts, a) }))}</div>`;
@@ -1917,7 +1918,7 @@ VIEWS.artists = () => {
 VIEWS.artist = () => {
   if (S.param === feysal.NAME) return VIEWS.feysal();
   if (S.param === barrett.NAME) return VIEWS.english();
-  const name = S.param; const ts = groups('creditedArtist').get(name) || [];
+  const name = S.param; const ts = savedArtistSongs(name);
   if (!ts.length) return `${back()}<div class="empty-state small"><h2>Artist not found</h2></div>`;
   const popular = [...ts].sort((a, b) => (b.plays || 0) - (a.plays || 0) || (b.liked - a.liked) || byAdded(a, b));
   const albums = [...groups('album')].filter(([k, a]) => k.split('\u0001')[1] === name || a.some(t => mainArtist(t.artist) === name));
@@ -2059,6 +2060,18 @@ function streamLink(){
  return `<a class="ym-link" href="#/stream">${icon('play')}<span>YouTube Music<small>${musicSnapshot?musicSnapshot.songs.length+' saved songs · '+musicSnapshot.playlists.length+' playlists':musicBusy?'Checking for your Mac library…':'Connect your Mac library'}</small></span>›</a>`;
 }
 const allowedMusic=ts=>ts.filter(t=>!(S.settings.hideExplicit&&t.explicit));
+function completeLibrary(){return librarySongs(visible(),allowedMusic(musicSnapshot?.songs||[]))}
+function savedArtistGroups(){
+ const map=new Map();
+ for(const t of completeLibrary()) for(const name of artistCredits(t.artist)){
+  const key=fold(name);
+  if(!key)continue;
+  if(!map.has(key))map.set(key,{name,tracks:[]});
+  const group=map.get(key);if(!group.tracks.some(x=>x.id===t.id))group.tracks.push(t);
+ }
+ return map;
+}
+const savedArtistSongs=name=>savedArtistGroups().get(fold(name))?.tracks||[];
 function streamShelf(){
  if(!musicSnapshot)return '';
  const {history,shelves}=musicSnapshot;
@@ -2086,15 +2099,15 @@ function streamView(){
  }
  const match=/^(list|shelf)-(\d+)$/.exec(tab);
  const group=match?(match[1]==='list'?m.playlists:m.shelves)[+match[2]]:null;
- const title=group?.title||({songs:'Saved songs',liked:'Liked Music',history:'YouTube history'}[tab]||'Songs');
- const query=S.musicQuery||'',source=allowedMusic(group?.tracks||(['songs','liked','history'].includes(tab)?m[tab]:m.songs));
- const ts=query.trim()?searchTracks(query,source):source;
+ const title=group?.title||({songs:'Songs',liked:'Liked Music',history:'YouTube history'}[tab]||'Songs');
+ const query=S.musicQuery||'',source=tab==='songs'?completeLibrary().filter(t=>t.category==='Music'):allowedMusic(group?.tracks||(['liked','history'].includes(tab)?m[tab]:m.songs));
+ const ts=filterLibrarySongs(source,query);
  const files=fileIndex();
  let offline=0,streamOnly=0;
  for(const t of ts){
-  const file=matchedFile(t,files);
-  t.fileReady=!!file&&isOff(file);
-  if(t.fileReady)offline++;
+  const file=t.kind==='ytmusic'?matchedFile(t,files):t;
+  if(t.kind==='ytmusic')t.fileReady=!!file&&isOff(file);
+  if(file&&isOff(file))offline++;
   if(!file)streamOnly++;
  }
  const k=listKey(ts.map(t=>t.id),title);
@@ -2197,9 +2210,9 @@ function openMusic(t){window.open('https://music.youtube.com/watch?v='+t.vid,'_b
 
 VIEWS.library=()=>{
   if(!S.param&&musicSnapshot&&navigator.onLine)return streamView();
-  const q=S.libraryQuery||'',filter=fold(q);
+  const q=S.libraryQuery||'';
   const source=visible().filter(t=>S.param==='uploads'?t.cloud:S.param==='local'?(t.local||t.downloaded):true);
-  const tracks=sorted(source.filter(t=>!filter||fold([t.artist,t.title,t.album].join(' ')).includes(filter)),S.settings.songSort,S.settings.songDir);
+  const tracks=sorted(filterLibrarySongs(source,q),S.settings.songSort,S.settings.songDir);
   const k=listKey(tracks.map(t=>t.id),'Your songs');
   const tabs=[['library/all','All'],['library','Songs'],['albums','Albums'],['artists','Artists'],['liked','Liked'],['personal','Playlists'],['library/uploads','Uploads'],['library/local','Local']];
   return `<div class="mac-library"><div class="ml-head"><h1>Library</h1><a href="#/import" aria-label="Import music">${icon('upload')}</a><button data-action="new-playlist">${icon('plus')} New Playlist</button></div>${offlineLink()}${streamLink()}
@@ -2217,7 +2230,7 @@ VIEWS.personal = () => {
   return `<div class="page-head am-head"><h1>Personal library</h1>${avatarLink()}</div>${offlineLink()}${streamLink()}
     <section class="section"><div class="section-head"><h2>Playlists</h2><div class="row-actions">${S.playlists.size ? '' : '<a class="see-all" data-action="pick-playlists">Import from Apple Music</a>'}<a class="see-all" data-action="new-playlist">New playlist</a></div></div>
     ${pls.length ? `<div class="grid">${pls.map(p => collCard({ href: 'playlist/' + p.id, title: p.name, sub: count(p.tracks.length), tracks: p.tracks.map(id => T(id)).filter(Boolean), img: S.plCovers.get(p.id) })).join('')}</div>` : '<p class="muted">No playlists yet.</p>'}</section>
-    <div class="lib-rows">${row('artists', 'mic', 'Artists', groups('creditedArtist').size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('songs', 'note', 'Songs', visible().length)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
+    <div class="lib-rows">${row('artists', 'mic', 'Artists', savedArtistGroups().size)}${row('albums', 'album', 'Albums', groups('album').size)}${row('songs', 'note', 'Songs', completeLibrary().length)}${row('liked', 'heart', 'Liked Songs', visible().filter(t => t.liked).length)}${row('books', 'book', 'Audiobooks', books().size || '')}${row('podcasts', 'podcast', 'Podcasts', S.pod.subs.length || '')}${S.log.length ? row('replay', 'spark', 'Replay ' + new Date().getFullYear(), '') : ''}${row('import', 'upload', 'Add music', '')}${row('cleanup', 'check', 'Library Health', cleanupCount() || '')}${reviewList().length ? row('review', 'check', 'Check these', reviewList().length) : ''}</div>
     ${recentAlbumsShelf()}
     ${momentShelf()}
     ${smarts.length ? `<section class="section"><div class="section-head"><h2>Smart playlists</h2></div><div class="grid">${smarts.map(([k, d, ts]) => collCard({ href: 'smart/' + k, title: d.title, sub: count(ts.length), tracks: ts, badge: '<svg><use href="#i-spark"/></svg>' })).join('')}</div></section>` : ''}`;
@@ -3344,7 +3357,7 @@ function paintNow(t) {
   $('#now-title').textContent = t.title; $('#now-artist').textContent = innerWidth<=820 && playCtx(t)==='music' ? [t.artist,t.album,t.year].filter(x=>x&&x!=='Unknown Album').join(' · ') : t.artist;
   if (staleCover(t)) freshCover(t);
   $('#now-mini-title').textContent = t.title; $('#now-mini-artist').textContent = t.artist; $('#now-mini-art').src = artOf(t);
-  if (t.ext) delete $('#now-artist').dataset.action; else $('#now-artist').dataset.action = 'artist-more';
+  if (t.ext && t.kind!=='ytmusic') delete $('#now-artist').dataset.action; else $('#now-artist').dataset.action = 'artist-more';
   document.body.classList.toggle('book-mode', isBook(t));
   // the player adapts to what's playing: music, a book, a talk (podcast or lecture) or Quran
   const ctx = playCtx(t); for (const c of ['music', 'book', 'talk', 'quran']) document.body.classList.toggle('ctx-' + c, ctx === c);
@@ -3918,7 +3931,7 @@ async function renderPanel() {
   $('#lyrics-expand').hidden = P.panel !== 'lyrics';
   if (P.panel === 'queue') { $('#lyrics-return').hidden = true; return renderQueue(); }
   const t = current(); if (!t) return;
-  if (P.panel === 'artist') { $('#lyrics-return').hidden = true; box.innerHTML = t.ext ? '<div class="am-empty">Nothing more to show for this one.</div>' : `<div class="am-panel">${artistMore(t)}</div>`; fillDiscover(); return; }
+  if (P.panel === 'artist') { $('#lyrics-return').hidden = true; box.innerHTML = t.ext && t.kind!=='ytmusic' ? '<div class="am-empty">Nothing more to show for this one.</div>' : `<div class="am-panel">${artistMore(t)}</div>`; fillDiscover(); return; }
   if (t.kind === 'ayah' || t.kind === 'surahrec') {
     const cv = curVerse(), a = QR.text.get(cv.s)?.[cv.v - 1]; if (!a) qTextNow(cv.s).then(() => renderPanel()).catch(() => {});
     box.innerHTML = a ? `<div class="lyrics q-now"><p class="q-now-ar" dir="rtl" lang="ar">${esc(a.ar)}</p><p class="q-now-en">${esc(a.en)}</p><div class="lyrics-credit">Translation: Saheeh International</div></div>` : '';
@@ -4813,7 +4826,7 @@ document.addEventListener('click', async e => {
       case 'flow-start': closeSheet(); return flow(id);
       case 'home-f': S.homeF = id; return render();
       case 'q-resume': return qResume();
-      case 'radio-artist': { const ts = groups('creditedArtist').get(a.dataset.name) || []; if (!ts.length) return; P.shuffle = false; const seed = ts[Math.floor(Math.random() * ts.length)]; playList([...shuffleArr(ts.map(t => t.id)).slice(0, 6), ...similar(ts, 20, new Set(ts.map(t => t.id)))], 0, { context: `${a.dataset.name} Radio`, mode: 'radio', seed: seed.id }); return toast(`${a.dataset.name} Radio · from your library`); }
+      case 'radio-artist': { const ts = savedArtistSongs(a.dataset.name); if (!ts.length) return; P.shuffle = false; const seed = ts[Math.floor(Math.random() * ts.length)]; playList([...shuffleArr(ts.map(t => t.id)).slice(0, 6), ...similar(ts, 20, new Set(ts.map(t => t.id)))], 0, { context: `${a.dataset.name} Radio`, mode: 'radio', seed: seed.id }); return toast(`${a.dataset.name} Radio · from your library`); }
       case 'play-one': return playList([id], 0, { context: 'Duplicates' });
       case 'new-playlist': return newPlaylist();
       case 'playlist-menu': return playlistMenu(e, a.dataset.pl);
@@ -6899,7 +6912,7 @@ function artistMore(t, { sheetMode = false } = {}) {
   const names = artistCredits(t.artist).filter(n => n && !/^unknown/i.test(n)).slice(0, sheetMode ? 1 : 3);
   if (!names.length) return '<div class="am-empty">No artist info for this song.</div>';
   const blocks = names.map(name => {
-    const all = groups('creditedArtist').get(name) || [];
+    const all = savedArtistSongs(name);
     const others = all.filter(x => x.id !== t.id).sort((a, b) => (b.plays || 0) - (a.plays || 0) || (b.liked - a.liked) || byAdded(a, b));
     const shown = others.slice(0, sheetMode ? 5 : 10);
     const key = listKey(others.map(x => x.id), name);
@@ -6914,7 +6927,7 @@ function artistMore(t, { sheetMode = false } = {}) {
   return blocks + (rel.length ? `<section class="am-block"><div class="am-sub">Similar artists</div><div class="am-rel">${rel.map(([a, x]) => `<button class="am-rel-item" data-action="go-artist" data-name="${esc(a)}"><img loading="lazy" src="${artistImg(x, a)}" alt=""><span class="ellipsis">${esc(a)}</span></button>`).join('')}</div></section>` : '');
 }
 function artistSheet() {
-  const t = current(); if (!t || t.ext) return;
+  const t = current(); if (!t || (t.ext && t.kind!=='ytmusic')) return;
   sheet(`<div class="am-sheet">${artistMore(t, { sheetMode: true })}</div>`);
 }
 
